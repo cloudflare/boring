@@ -243,44 +243,76 @@ bitflags! {
 
 /// A type specifying the kind of protocol an `SslContext` will speak.
 #[derive(Copy, Clone)]
-pub struct SslMethod(*const ffi::SSL_METHOD);
+pub struct SslMethod {
+    ptr: *const ffi::SSL_METHOD,
+    is_x509_method: bool,
+}
 
 impl SslMethod {
     /// Support all versions of the TLS protocol.
     #[corresponds(TLS_method)]
     #[must_use]
-    pub fn tls() -> SslMethod {
-        unsafe { SslMethod(TLS_method()) }
+    pub fn tls() -> Self {
+        unsafe {
+            Self {
+                ptr: ffi::TLS_method(),
+                is_x509_method: true,
+            }
+        }
     }
 
     /// Same as `tls`, but doesn't create X509 for certificates.
     #[cfg(feature = "rpk")]
-    pub fn tls_with_buffer() -> SslMethod {
-        unsafe { SslMethod(ffi::TLS_with_buffers_method()) }
+    #[must_use]
+    pub fn tls_with_buffer() -> Self {
+        unsafe {
+            Self {
+                ptr: ffi::TLS_with_buffers_method(),
+                is_x509_method: false,
+            }
+        }
     }
 
     /// Support all versions of the DTLS protocol.
     #[corresponds(DTLS_method)]
     #[must_use]
-    pub fn dtls() -> SslMethod {
-        unsafe { SslMethod(DTLS_method()) }
+    pub fn dtls() -> Self {
+        unsafe {
+            Self {
+                ptr: ffi::DTLS_method(),
+                is_x509_method: true,
+            }
+        }
     }
 
     /// Support all versions of the TLS protocol, explicitly as a client.
     #[corresponds(TLS_client_method)]
     #[must_use]
-    pub fn tls_client() -> SslMethod {
-        unsafe { SslMethod(TLS_client_method()) }
+    pub fn tls_client() -> Self {
+        unsafe {
+            Self {
+                ptr: ffi::TLS_client_method(),
+                is_x509_method: true,
+            }
+        }
     }
 
     /// Support all versions of the TLS protocol, explicitly as a server.
     #[corresponds(TLS_server_method)]
     #[must_use]
-    pub fn tls_server() -> SslMethod {
-        unsafe { SslMethod(TLS_server_method()) }
+    pub fn tls_server() -> Self {
+        unsafe {
+            Self {
+                ptr: ffi::TLS_server_method(),
+                is_x509_method: true,
+            }
+        }
     }
 
     /// Constructs an `SslMethod` from a pointer to the underlying OpenSSL value.
+    ///
+    /// This method assumes that the `SslMethod` is configured for X.509
+    /// certificates.
     ///
     /// # Safety
     ///
@@ -288,14 +320,28 @@ impl SslMethod {
     #[corresponds(TLS_server_method)]
     #[must_use]
     pub unsafe fn from_ptr(ptr: *const ffi::SSL_METHOD) -> SslMethod {
-        SslMethod(ptr)
+        SslMethod {
+            ptr,
+            is_x509_method: true,
+        }
+    }
+
+    /// Assumes that this `SslMethod` is configured for X.509 certificates.
+    ///
+    /// # Safety
+    ///
+    /// BoringSSL will crash if the user calls a function that involves
+    /// X.509 certificates with an object configured with this method.
+    /// You most probably don't need it.
+    pub unsafe fn assume_x509(&mut self) {
+        self.is_x509_method = true;
     }
 
     /// Returns a pointer to the underlying OpenSSL value.
     #[allow(clippy::trivially_copy_pass_by_ref)]
     #[must_use]
     pub fn as_ptr(&self) -> *const ffi::SSL_METHOD {
-        self.0
+        self.ptr
     }
 }
 
@@ -447,8 +493,7 @@ static SSL_INDEXES: LazyLock<Mutex<HashMap<TypeId, c_int>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static SESSION_CTX_INDEX: LazyLock<Index<Ssl, SslContext>> =
     LazyLock::new(|| Ssl::new_ex_index().unwrap());
-#[cfg(feature = "rpk")]
-static RPK_FLAG_INDEX: LazyLock<Index<SslContext, bool>> =
+static X509_FLAG_INDEX: LazyLock<Index<SslContext, bool>> =
     LazyLock::new(|| SslContext::new_ex_index().unwrap());
 
 /// An error returned from the SNI callback.
@@ -960,8 +1005,6 @@ pub struct SslContextBuilder {
     ctx: SslContext,
     /// If it's not shared, it can be exposed as mutable
     has_shared_cert_store: bool,
-    #[cfg(feature = "rpk")]
-    is_rpk: bool,
 }
 
 #[cfg(feature = "rpk")]
@@ -969,12 +1012,7 @@ impl SslContextBuilder {
     /// Creates a new `SslContextBuilder` to be used with Raw Public Key.
     #[corresponds(SSL_CTX_new)]
     pub fn new_rpk() -> Result<SslContextBuilder, ErrorStack> {
-        unsafe {
-            init();
-            let ctx = cvt_p(ffi::SSL_CTX_new(SslMethod::tls_with_buffer().as_ptr()))?;
-
-            Ok(SslContextBuilder::from_ptr(ctx, true))
-        }
+        SslContextBuilder::new(SslMethod::tls_with_buffer())
     }
 
     /// Sets raw public key certificate in DER format.
@@ -1012,16 +1050,10 @@ impl SslContextBuilder {
         unsafe {
             init();
             let ctx = cvt_p(ffi::SSL_CTX_new(method.as_ptr()))?;
-
-            #[cfg(feature = "rpk")]
-            {
-                Ok(SslContextBuilder::from_ptr(ctx, false))
-            }
-
-            #[cfg(not(feature = "rpk"))]
-            {
-                Ok(SslContextBuilder::from_ptr(ctx))
-            }
+            Ok(SslContextBuilder::from_ptr_with_x509_support(
+                ctx,
+                method.is_x509_method,
+            ))
         }
     }
 
@@ -1030,31 +1062,43 @@ impl SslContextBuilder {
     /// # Safety
     ///
     /// The caller must ensure that the pointer is valid and uniquely owned by the builder.
+    /// The context must own its cert store exclusively.
     #[cfg(feature = "rpk")]
-    pub unsafe fn from_ptr(ctx: *mut ffi::SSL_CTX, is_rpk: bool) -> SslContextBuilder {
-        let ctx = SslContext::from_ptr(ctx);
-        let mut builder = SslContextBuilder {
-            ctx,
-            is_rpk,
+    pub unsafe fn from_ptr(ctx: *mut ffi::SSL_CTX, is_rpk: bool) -> Self {
+        SslContextBuilder::from_ptr_with_x509_support(ctx, !is_rpk)
+    }
+
+    /// Creates an `SslContextBuilder` from a pointer to a raw OpenSSL value.
+    ///
+    /// # Safety
+    ///
+    /// The caller must ensure that the pointer is valid and uniquely owned by the builder.
+    /// The context must own its cert store exclusively.
+    #[cfg(not(feature = "rpk"))]
+    pub unsafe fn from_ptr(ctx: *mut ffi::SSL_CTX) -> Self {
+        SslContextBuilder::from_ptr_with_x509_support(ctx, true)
+    }
+
+    unsafe fn from_ptr_with_x509_support(ctx: *mut ffi::SSL_CTX, has_x509_support: bool) -> Self {
+        let mut builder = Self {
+            ctx: SslContext::from_ptr(ctx),
             has_shared_cert_store: false,
         };
-
-        builder.replace_ex_data(*RPK_FLAG_INDEX, is_rpk);
-
+        builder
+            .ctx
+            .replace_ex_data(*X509_FLAG_INDEX, has_x509_support);
         builder
     }
 
-    /// Creates an `SslContextBuilder` from a pointer to a raw OpenSSL value.
+    /// Assumes that this `SslContextBuilder` is configured for X.509 certificates.
     ///
     /// # Safety
     ///
-    /// The caller must ensure that the pointer is valid and uniquely owned by the builder.
-    #[cfg(not(feature = "rpk"))]
-    pub unsafe fn from_ptr(ctx: *mut ffi::SSL_CTX) -> SslContextBuilder {
-        SslContextBuilder {
-            ctx: SslContext::from_ptr(ctx),
-            has_shared_cert_store: false,
-        }
+    /// BoringSSL will crash if the user calls a function that involves
+    /// X.509 certificates with an object configured with this method.
+    /// You most probably don't need it.
+    pub unsafe fn assume_x509(&mut self) {
+        self.ctx.assume_x509();
     }
 
     /// Returns a pointer to the raw OpenSSL value.
@@ -2365,18 +2409,26 @@ impl SslContextRef {
         SslVerifyMode::from_bits(mode).expect("SSL_CTX_get_verify_mode returned invalid mode")
     }
 
-    /// Returns `true` if context was created for Raw Public Key verification.
+    /// Assumes that this `SslContext` is configured for X.509 certificates.
+    ///
+    /// # Safety
+    ///
+    /// BoringSSL will crash if the user calls a function that involves
+    /// X.509 certificates with an object configured with this method.
+    /// You most probably don't need it.
+    pub unsafe fn assume_x509(&mut self) {
+        self.replace_ex_data(*X509_FLAG_INDEX, true);
+    }
+
+    /// Returns `true` if the context does not support X.509 certificates.
     #[cfg(feature = "rpk")]
     pub fn is_rpk(&self) -> bool {
-        self.ex_data(*RPK_FLAG_INDEX).copied().unwrap_or_default()
+        !self.has_x509_support()
     }
 
     /// Returns `true` if context is configured for X.509 certificates.
     pub fn has_x509_support(&self) -> bool {
-        #[cfg(feature = "rpk")]
-        return !self.is_rpk();
-        #[cfg(not(feature = "rpk"))]
-        return true;
+        self.ex_data(*X509_FLAG_INDEX).copied().unwrap_or(true)
     }
 
     #[track_caller]
@@ -2918,13 +2970,9 @@ impl fmt::Debug for SslRef {
 
         builder.field("state", &self.state_string_long());
 
-        #[cfg(feature = "rpk")]
         if self.ssl_context().has_x509_support() {
             builder.field("verify_result", &self.verify_result());
         }
-
-        #[cfg(not(feature = "rpk"))]
-        builder.field("verify_result", &self.verify_result());
 
         builder.finish()
     }
@@ -3543,8 +3591,18 @@ impl SslRef {
     /// Changes the context corresponding to the current connection.
     ///
     /// It is most commonly used in the Server Name Indication (SNI) callback.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the current and replacement contexts differ in X.509 support.
     #[corresponds(SSL_set_SSL_CTX)]
     pub fn set_ssl_context(&mut self, ctx: &SslContextRef) -> Result<(), ErrorStack> {
+        assert_eq!(
+            self.ssl_context().has_x509_support(),
+            ctx.has_x509_support(),
+            "X.509 certificate support in old and new contexts doesn't match",
+        );
+
         unsafe { cvt_p(ffi::SSL_set_SSL_CTX(self.as_ptr(), ctx.as_ptr())).map(|_| ()) }
     }
 
@@ -4632,8 +4690,6 @@ pub trait CertificateCompressor: Send + Sync + 'static {
 }
 
 use crate::ffi::{SSL_CTX_up_ref, SSL_SESSION_get_master_key, SSL_SESSION_up_ref, SSL_is_server};
-
-use crate::ffi::{DTLS_method, TLS_client_method, TLS_method, TLS_server_method};
 
 use std::sync::Once;
 

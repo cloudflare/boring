@@ -17,7 +17,8 @@ use crate::ssl::SslVersion;
 use crate::ssl::{self, SslCurve};
 use crate::ssl::{
     ExtensionType, ShutdownResult, ShutdownState, Ssl, SslAcceptor, SslAcceptorBuilder,
-    SslConnector, SslContext, SslFiletype, SslMethod, SslOptions, SslStream, SslVerifyMode,
+    SslConnector, SslContext, SslContextBuilder, SslFiletype, SslMethod, SslOptions, SslStream,
+    SslVerifyMode,
 };
 use crate::x509::store::X509StoreBuilder;
 use crate::x509::verify::X509CheckFlags;
@@ -40,6 +41,53 @@ static ROOT_CERT: &[u8] = include_bytes!("../../../test/root-ca.pem");
 static CERT: &[u8] = include_bytes!("../../../test/cert.pem");
 static KEY: &[u8] = include_bytes!("../../../test/key.pem");
 const TEST_CERT_DIGEST: &str = "585e3a58acfd3b4e5e2825659407244ddd93539c";
+
+#[test]
+fn legacy_ssl_methods_support_x509() {
+    let method = SslMethod::tls();
+    let wrapped_method = unsafe { SslMethod::from_ptr(method.as_ptr()) };
+
+    for method in [
+        SslMethod::tls_client(),
+        SslMethod::tls_server(),
+        wrapped_method,
+    ] {
+        let mut ctx = SslContextBuilder::new(method).unwrap();
+        assert!(ctx.ctx.has_x509_support());
+        ctx.set_verify(SslVerifyMode::PEER);
+    }
+}
+
+#[test]
+fn context_builder_from_ptr_assumes_x509() {
+    unsafe {
+        crate::init();
+        let ctx = crate::ffi::SSL_CTX_new(SslMethod::tls().as_ptr());
+        assert!(!ctx.is_null());
+
+        #[cfg(feature = "rpk")]
+        let mut ctx = SslContextBuilder::from_ptr(ctx, false);
+        #[cfg(not(feature = "rpk"))]
+        let mut ctx = SslContextBuilder::from_ptr(ctx);
+
+        assert!(ctx.ctx.has_x509_support());
+        ctx.set_verify(SslVerifyMode::PEER);
+    }
+}
+
+#[cfg(feature = "rpk")]
+#[test]
+fn context_builder_from_ptr_preserves_rpk_flag() {
+    unsafe {
+        crate::init();
+        let ctx = crate::ffi::SSL_CTX_new(SslMethod::tls_with_buffer().as_ptr());
+        assert!(!ctx.is_null());
+        let ctx = SslContextBuilder::from_ptr(ctx, true);
+
+        assert!(!ctx.ctx.has_x509_support());
+        assert!(ctx.ctx.is_rpk());
+    }
+}
 
 #[test]
 fn get_ctx_options() {
