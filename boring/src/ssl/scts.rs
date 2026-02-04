@@ -3,13 +3,12 @@ use crate::cbb::Cbb;
 use crate::crypto_buffer::CryptoBuffer;
 use crate::error::ErrorStack;
 use crate::util::DebugBytes;
-use crate::{cvt, ffi};
+use crate::{cvt, ffi, try_slice};
 use foreign_types::ForeignTypeRef;
 use openssl_macros::corresponds;
 use std::cell::RefCell;
 use std::fmt;
 use std::ptr;
-use std::slice;
 
 /// A serialized list of signed certificate timestamps.
 #[derive(Clone)]
@@ -394,9 +393,8 @@ impl SslSessionRef {
             if len == 0 {
                 None
             } else {
-                assert!(!data.is_null());
                 // SAFETY: a non-empty SCT list is backed by the session's `CRYPTO_BUFFER`.
-                Some(slice::from_raw_parts(data, len))
+                try_slice(data, len)
             }
         }
     }
@@ -430,9 +428,8 @@ impl SslRef {
             if len == 0 {
                 None
             } else {
-                assert!(!data.is_null());
                 // SAFETY: a non-empty SCT list is backed by the current session's `CRYPTO_BUFFER`.
-                Some(slice::from_raw_parts(data, len))
+                try_slice(data, len)
             }
         }
     }
