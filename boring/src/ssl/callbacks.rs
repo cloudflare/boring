@@ -158,6 +158,7 @@ where
     let identity_sl =
         unsafe { slice::from_raw_parts_mut(identity.cast::<u8>(), max_identity_len as usize) };
     let psk_sl = unsafe { slice::from_raw_parts_mut(psk, max_psk_len as usize) };
+    let psk_cap = psk_sl.len();
 
     let session_ctx = ssl.session_ctx();
     let callback = session_ctx
@@ -165,7 +166,8 @@ where
         .expect("BUG: psk callback missing");
 
     match callback(ssl, hint, identity_sl, psk_sl) {
-        Ok(psk_len) => psk_len as u32,
+        Ok(psk_len) if psk_len <= psk_cap => psk_len as u32,
+        Ok(_) => 0,
         Err(e) => {
             e.put();
             0
@@ -198,6 +200,7 @@ where
     // Give the callback mutable slices into which it can write the psk.
     // SAFETY: BoringSSL passes its fixed-size, non-null PSK stack buffer.
     let psk_sl = unsafe { slice::from_raw_parts_mut(psk, max_psk_len as usize) };
+    let psk_cap = psk_sl.len();
 
     let session_ctx = ssl.session_ctx();
     let callback = session_ctx
@@ -205,7 +208,8 @@ where
         .expect("BUG: psk callback missing");
 
     match callback(ssl, identity, psk_sl) {
-        Ok(psk_len) => psk_len as u32,
+        Ok(psk_len) if psk_len <= psk_cap => psk_len as u32,
+        Ok(_) => 0,
         Err(e) => {
             e.put();
             0
