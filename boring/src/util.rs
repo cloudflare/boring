@@ -107,6 +107,7 @@ where
         }));
 
         match result {
+            Ok(Ok(len)) if len > size as usize => 0,
             Ok(Ok(len)) => len as c_int,
             Ok(Err(err)) => {
                 err.put();
