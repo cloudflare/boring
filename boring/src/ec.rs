@@ -331,13 +331,19 @@ impl EcPointRef {
     }
 
     /// Inverts `self`.
+    ///
+    /// `ctx` is ignored and is retained for API compatibility.
     #[corresponds(EC_POINT_invert)]
-    pub fn invert(&mut self, group: &EcGroupRef, ctx: &BigNumContextRef) -> Result<(), ErrorStack> {
+    pub fn invert(
+        &mut self,
+        group: &EcGroupRef,
+        _ctx: &BigNumContextRef,
+    ) -> Result<(), ErrorStack> {
         unsafe {
             cvt(ffi::EC_POINT_invert(
                 group.as_ptr(),
                 self.as_ptr(),
-                ctx.as_ptr(),
+                ptr::null_mut(),
             ))
         }
     }
@@ -900,6 +906,19 @@ mod test {
         let owned = point.to_owned(&group).unwrap();
         let mut ctx = BigNumContext::new().unwrap();
         assert!(owned.eq(&group, point, &mut ctx).unwrap());
+    }
+
+    #[test]
+    fn invert() {
+        let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
+        let key = EcKey::generate(&group).unwrap();
+        let mut point = key.public_key().to_owned(&group).unwrap();
+        let mut ctx = BigNumContext::new().unwrap();
+
+        point.invert(&group, &ctx).unwrap();
+        point.invert(&group, &ctx).unwrap();
+
+        assert!(point.eq(&group, key.public_key(), &mut ctx).unwrap());
     }
 
     #[test]
