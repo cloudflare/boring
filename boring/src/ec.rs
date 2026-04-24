@@ -178,13 +178,30 @@ impl EcGroupRef {
         unsafe { ffi::EC_GROUP_order_bits(self.as_ptr()) as u32 }
     }
 
-    /// Returns the generator for the given curve as a [`EcPoint`].
+    /// Returns the generator for the given curve as an [`EcPoint`].
+    ///
+    /// # Panics
+    ///
+    /// Panics if the group has no generator. Use [`EcGroupRef::generator_opt`] to handle that
+    /// case without panicking.
     #[corresponds(EC_GROUP_get0_generator)]
+    #[deprecated(note = "panics if the group has no generator; use `generator_opt` instead")]
     #[must_use]
     pub fn generator(&self) -> &EcPointRef {
+        self.generator_opt().expect("EC_GROUP has no generator")
+    }
+
+    /// Returns the generator for the given curve, or `None` if it has no generator.
+    #[corresponds(EC_GROUP_get0_generator)]
+    #[must_use]
+    pub fn generator_opt(&self) -> Option<&EcPointRef> {
         unsafe {
             let ptr = ffi::EC_GROUP_get0_generator(self.as_ptr());
-            EcPointRef::from_ptr(ptr.cast_mut())
+            if ptr.is_null() {
+                None
+            } else {
+                Some(EcPointRef::from_ptr(ptr.cast_mut()))
+            }
         }
     }
 
@@ -936,12 +953,41 @@ mod test {
     #[test]
     fn generator() {
         let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
-        let gen = group.generator();
+        let gen = group.generator_opt().unwrap();
         let one = BigNum::from_u32(1).unwrap();
         let mut ctx = BigNumContext::new().unwrap();
         let mut ecp = EcPoint::new(&group).unwrap();
         ecp.mul_generator(&group, &one, &mut ctx).unwrap();
         assert!(ecp.eq(&group, gen, &mut ctx).unwrap());
+    }
+
+    #[test]
+    fn generator_opt_handles_group_without_generator() {
+        let p = BigNum::from_hex_str(
+            "FFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF",
+        )
+        .unwrap();
+        let a = BigNum::from_hex_str(
+            "FFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFC",
+        )
+        .unwrap();
+        let b = BigNum::from_hex_str(
+            "5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B",
+        )
+        .unwrap();
+        let group = unsafe {
+            EcGroup::from_ptr(
+                cvt_p(ffi::EC_GROUP_new_curve_GFp(
+                    p.as_ptr(),
+                    a.as_ptr(),
+                    b.as_ptr(),
+                    ptr::null_mut(),
+                ))
+                .unwrap(),
+            )
+        };
+
+        assert!(group.generator_opt().is_none());
     }
 
     #[test]
