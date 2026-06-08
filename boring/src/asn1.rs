@@ -469,6 +469,7 @@ impl Asn1StringRef {
     /// consume the string in a meaningful way without knowing the underlying
     /// format.
     #[corresponds(ASN1_STRING_to_UTF8)]
+    #[deprecated(note = "truncates at interior NUL bytes; use `to_string` instead")]
     pub fn as_utf8(&self) -> Result<OpensslString, ErrorStack> {
         unsafe {
             let mut ptr = ptr::null_mut();
@@ -481,12 +482,39 @@ impl Asn1StringRef {
         }
     }
 
+    /// Converts the ASN.1 string to UTF-8 without truncating at interior NUL bytes.
+    ///
+    /// Invalid UTF-8 is replaced with U+FFFD.
+    #[corresponds(ASN1_STRING_to_UTF8)]
+    pub fn to_string(&self) -> Result<String, ErrorStack> {
+        unsafe {
+            let mut ptr = ptr::null_mut();
+            let len = ffi::ASN1_STRING_to_UTF8(&mut ptr, self.as_ptr());
+            if len < 0 {
+                return Err(ErrorStack::get());
+            }
+
+            let bytes = if len == 0 {
+                &[]
+            } else if ptr.is_null() {
+                return Err(ErrorStack::internal_error_str(
+                    "ASN1_STRING_to_UTF8 returned a null buffer",
+                ));
+            } else {
+                slice::from_raw_parts(ptr, len as usize)
+            };
+            let string = String::from_utf8_lossy(bytes).into_owned();
+            ffi::OPENSSL_free(ptr.cast());
+            Ok(string)
+        }
+    }
+
     /// Return the string as an array of bytes.
     ///
     /// The bytes do not directly correspond to UTF-8 encoding.  To interact with
-    /// strings in rust, it is preferable to use [`as_utf8`]
+    /// strings in rust, it is preferable to use [`to_string`]
     ///
-    /// [`as_utf8`]: struct.Asn1String.html#method.as_utf8
+    /// [`to_string`]: struct.Asn1StringRef.html#method.to_string
     #[corresponds(ASN1_STRING_get0_data)]
     #[must_use]
     pub fn as_slice(&self) -> &[u8] {
@@ -516,8 +544,8 @@ impl Asn1StringRef {
 
 impl fmt::Debug for Asn1StringRef {
     fn fmt(&self, fmt: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.as_utf8() {
-            Ok(openssl_string) => openssl_string.fmt(fmt),
+        match self.to_string() {
+            Ok(string) => string.fmt(fmt),
             Err(_) => fmt.write_str("error"),
         }
     }
@@ -814,6 +842,25 @@ mod tests {
         roundtrip(-BigNum::from_dec_str("1000000000000000000000000000000000").unwrap());
         roundtrip(BigNum::from_u32(1234).unwrap());
         roundtrip(-BigNum::from_u32(1234).unwrap());
+    }
+
+    #[test]
+    fn string_with_interior_nul() {
+        unsafe {
+            let string = Asn1String::from_ptr(
+                cvt_p(ffi::ASN1_STRING_type_new(ffi::V_ASN1_UTF8STRING)).unwrap(),
+            );
+            cvt(ffi::ASN1_STRING_set(
+                string.as_ptr(),
+                b"example.com\0evil.com".as_ptr().cast(),
+                20,
+            ))
+            .unwrap();
+
+            assert_eq!(string.to_string().unwrap(), "example.com\0evil.com");
+            let string_ref: &Asn1StringRef = string.as_ref();
+            assert_eq!(format!("{string_ref:?}"), "\"example.com\\0evil.com\"");
+        }
     }
 
     #[test]
