@@ -901,6 +901,18 @@ fn raw_ssl_new_custom_verify() {
 }
 
 #[test]
+fn verify_mode_preserves_unmodeled_bits() {
+    let mode = SslVerifyMode::PEER | SslVerifyMode::from_bits_retain(0x4);
+    let mut ctx = SslContext::builder(SslMethod::tls()).unwrap();
+    ctx.set_verify(mode);
+
+    let ctx = ctx.build();
+    assert_eq!(ctx.verify_mode(), mode);
+    let ssl = Ssl::new(&ctx).unwrap();
+    assert_eq!(ssl.verify_mode(), mode);
+}
+
+#[test]
 #[cfg_attr(target_os = "windows", ignore)]
 #[cfg_attr(all(target_os = "macos"), ignore)]
 fn default_verify_paths() {
