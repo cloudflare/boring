@@ -64,7 +64,6 @@ impl Algorithm {
 /// An ML-DSA public key (any parameter set).
 #[derive(Clone)]
 pub struct MlDsaPublicKey {
-    algorithm: Algorithm,
     inner: PublicKeyInner,
 }
 
@@ -77,7 +76,6 @@ enum PublicKeyInner {
 
 /// An ML-DSA private key (any parameter set).
 pub struct MlDsaPrivateKey {
-    algorithm: Algorithm,
     seed: MlDsaPrivateKeySeed,
     inner: PrivateKeyInner,
 }
@@ -88,9 +86,29 @@ enum PrivateKeyInner {
     MlDsa87(Box<ffi::MLDSA87_private_key>),
 }
 
+impl PublicKeyInner {
+    const fn algorithm(&self) -> Algorithm {
+        match self {
+            Self::MlDsa44(_) => Algorithm::MlDsa44,
+            Self::MlDsa65(_) => Algorithm::MlDsa65,
+            Self::MlDsa87(_) => Algorithm::MlDsa87,
+        }
+    }
+}
+
+impl PrivateKeyInner {
+    const fn algorithm(&self) -> Algorithm {
+        match self {
+            Self::MlDsa44(_) => Algorithm::MlDsa44,
+            Self::MlDsa65(_) => Algorithm::MlDsa65,
+            Self::MlDsa87(_) => Algorithm::MlDsa87,
+        }
+    }
+}
+
 impl Clone for MlDsaPrivateKey {
     fn clone(&self) -> Self {
-        Self::from_seed(self.algorithm, &self.seed).unwrap()
+        Self::from_seed(self.algorithm(), &self.seed).unwrap()
     }
 }
 
@@ -115,7 +133,6 @@ impl MlDsaPrivateKey {
                     Ok((
                         public_key,
                         MlDsaPrivateKey {
-                            algorithm,
                             seed,
                             inner: PrivateKeyInner::MlDsa44(Box::new(priv_key.assume_init())),
                         },
@@ -134,7 +151,6 @@ impl MlDsaPrivateKey {
                     Ok((
                         public_key,
                         MlDsaPrivateKey {
-                            algorithm,
                             seed,
                             inner: PrivateKeyInner::MlDsa65(Box::new(priv_key.assume_init())),
                         },
@@ -153,7 +169,6 @@ impl MlDsaPrivateKey {
                     Ok((
                         public_key,
                         MlDsaPrivateKey {
-                            algorithm,
                             seed,
                             inner: PrivateKeyInner::MlDsa87(Box::new(priv_key.assume_init())),
                         },
@@ -176,7 +191,6 @@ impl MlDsaPrivateKey {
                         seed.len(),
                     ))?;
                     Ok(Self {
-                        algorithm,
                         seed: *seed,
                         inner: PrivateKeyInner::MlDsa44(Box::new(priv_key.assume_init())),
                     })
@@ -189,7 +203,6 @@ impl MlDsaPrivateKey {
                         seed.len(),
                     ))?;
                     Ok(Self {
-                        algorithm,
                         seed: *seed,
                         inner: PrivateKeyInner::MlDsa65(Box::new(priv_key.assume_init())),
                     })
@@ -202,7 +215,6 @@ impl MlDsaPrivateKey {
                         seed.len(),
                     ))?;
                     Ok(Self {
-                        algorithm,
                         seed: *seed,
                         inner: PrivateKeyInner::MlDsa87(Box::new(priv_key.assume_init())),
                     })
@@ -213,7 +225,7 @@ impl MlDsaPrivateKey {
 
     /// Returns the algorithm for this key.
     pub fn algorithm(&self) -> Algorithm {
-        self.algorithm
+        self.inner.algorithm()
     }
 
     /// Returns the seed bytes for this private key.
@@ -233,7 +245,6 @@ impl MlDsaPrivateKey {
                         key.as_ref(),
                     ))?;
                     Ok(MlDsaPublicKey {
-                        algorithm: self.algorithm,
                         inner: PublicKeyInner::MlDsa44(Box::new(pub_key.assume_init())),
                     })
                 }
@@ -244,7 +255,6 @@ impl MlDsaPrivateKey {
                         key.as_ref(),
                     ))?;
                     Ok(MlDsaPublicKey {
-                        algorithm: self.algorithm,
                         inner: PublicKeyInner::MlDsa65(Box::new(pub_key.assume_init())),
                     })
                 }
@@ -255,7 +265,6 @@ impl MlDsaPrivateKey {
                         key.as_ref(),
                     ))?;
                     Ok(MlDsaPublicKey {
-                        algorithm: self.algorithm,
                         inner: PublicKeyInner::MlDsa87(Box::new(pub_key.assume_init())),
                     })
                 }
@@ -333,7 +342,6 @@ impl MlDsaPublicKey {
                         ));
                     }
                     Ok(Self {
-                        algorithm,
                         inner: PublicKeyInner::MlDsa44(Box::new(key.assume_init())),
                     })
                 }
@@ -346,7 +354,6 @@ impl MlDsaPublicKey {
                         ));
                     }
                     Ok(Self {
-                        algorithm,
                         inner: PublicKeyInner::MlDsa65(Box::new(key.assume_init())),
                     })
                 }
@@ -359,7 +366,6 @@ impl MlDsaPublicKey {
                         ));
                     }
                     Ok(Self {
-                        algorithm,
                         inner: PublicKeyInner::MlDsa87(Box::new(key.assume_init())),
                     })
                 }
@@ -369,14 +375,14 @@ impl MlDsaPublicKey {
 
     /// Returns the algorithm for this key.
     pub fn algorithm(&self) -> Algorithm {
-        self.algorithm
+        self.inner.algorithm()
     }
 
     /// Returns the serialized form of this public key.
     pub fn to_bytes(&self) -> Result<Vec<u8>, ErrorStack> {
         unsafe {
             ffi::init();
-            let mut bytes = vec![0u8; self.algorithm.public_key_bytes()];
+            let mut bytes = vec![0u8; self.algorithm().public_key_bytes()];
             let mut cbb: MaybeUninit<ffi::CBB> = MaybeUninit::uninit();
             cvt(ffi::CBB_init_fixed(
                 cbb.as_mut_ptr(),
@@ -454,7 +460,7 @@ impl MlDsaPublicKey {
 impl fmt::Debug for MlDsaPrivateKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("MlDsaPrivateKey")
-            .field("algorithm", &self.algorithm)
+            .field("algorithm", &self.algorithm())
             .field("seed", &"[redacted]")
             .finish()
     }
@@ -471,7 +477,7 @@ impl Drop for MlDsaPrivateKey {
 impl fmt::Debug for MlDsaPublicKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("MlDsaPublicKey")
-            .field("algorithm", &self.algorithm)
+            .field("algorithm", &self.algorithm())
             .finish()
     }
 }
