@@ -69,7 +69,7 @@ jobs:
           key: index-${{ steps.rust-version.outputs.version }}-${{ hashFiles('Cargo.toml') }}
           enableCrossOsArchive: true
       - name: Run clippy
-        run: cargo clippy --all --all-targets --features rpk,prf,mlkem,mldsa
+        run: cargo clippy --all --all-targets --features rpk,prf,mlkem,mldsa,slhdsa
       - name: Check docs
         run: cargo doc --no-deps -p boring -p boring-sys -p hyper-boring -p tokio-boring --features rpk,underscore-wildcards
         env:
@@ -482,13 +482,13 @@ jobs:
       shell: bash
     - run: cargo check --no-default-features
       name: Check `--no-default-features`
-    - run: cargo check --features prf,mlkem,mldsa,credential
-      name: Check `mlkem,credential`
+    - run: cargo check --features prf,mlkem,mldsa,slhdsa,credential
+      name: Check `mlkem,mldsa,slhdsa,credential`
     - run: cargo test --features rpk,prf
       name: Run `rpk` tests
     - run: cargo test --features underscore-wildcards
       name: Run `underscore-wildcards` tests
     - run: cargo test --features rpk,underscore-wildcards
       name: Run `rpk,underscore-wildcards` tests
-    - run: cargo test --features rpk,underscore-wildcards,mlkem,mldsa
-      name: Run `rpk,underscore-wildcards,mlkem,mldsa` tests
+    - run: cargo test --features rpk,underscore-wildcards,mlkem,mldsa,slhdsa
+      name: Run `rpk,underscore-wildcards,mlkem,mldsa,slhdsa` tests
