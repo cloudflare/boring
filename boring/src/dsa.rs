@@ -150,32 +150,68 @@ where
     }
 
     /// Returns the DSA prime parameter of `self`.
+    ///
+    /// Panics if `self` has no prime parameter. Use [`DsaRef::p_opt`] to handle that case.
     #[must_use]
     pub fn p(&self) -> &BigNumRef {
+        self.p_opt().expect("DSA has no p parameter")
+    }
+
+    /// Returns the DSA prime parameter of `self`, or `None` if it is not set.
+    #[must_use]
+    pub fn p_opt(&self) -> Option<&BigNumRef> {
         unsafe {
             let mut p = ptr::null();
             DSA_get0_pqg(self.as_ptr(), &mut p, ptr::null_mut(), ptr::null_mut());
-            BigNumRef::from_ptr(p.cast_mut())
+            if p.is_null() {
+                None
+            } else {
+                Some(BigNumRef::from_ptr(p.cast_mut()))
+            }
         }
     }
 
     /// Returns the DSA sub-prime parameter of `self`.
+    ///
+    /// Panics if `self` has no sub-prime parameter. Use [`DsaRef::q_opt`] to handle that case.
     #[must_use]
     pub fn q(&self) -> &BigNumRef {
+        self.q_opt().expect("DSA has no q parameter")
+    }
+
+    /// Returns the DSA sub-prime parameter of `self`, or `None` if it is not set.
+    #[must_use]
+    pub fn q_opt(&self) -> Option<&BigNumRef> {
         unsafe {
             let mut q = ptr::null();
             DSA_get0_pqg(self.as_ptr(), ptr::null_mut(), &mut q, ptr::null_mut());
-            BigNumRef::from_ptr(q.cast_mut())
+            if q.is_null() {
+                None
+            } else {
+                Some(BigNumRef::from_ptr(q.cast_mut()))
+            }
         }
     }
 
     /// Returns the DSA base parameter of `self`.
+    ///
+    /// Panics if `self` has no base parameter. Use [`DsaRef::g_opt`] to handle that case.
     #[must_use]
     pub fn g(&self) -> &BigNumRef {
+        self.g_opt().expect("DSA has no g parameter")
+    }
+
+    /// Returns the DSA base parameter of `self`, or `None` if it is not set.
+    #[must_use]
+    pub fn g_opt(&self) -> Option<&BigNumRef> {
         unsafe {
             let mut g = ptr::null();
             DSA_get0_pqg(self.as_ptr(), ptr::null_mut(), ptr::null_mut(), &mut g);
-            BigNumRef::from_ptr(g.cast_mut())
+            if g.is_null() {
+                None
+            } else {
+                Some(BigNumRef::from_ptr(g.cast_mut()))
+            }
         }
     }
 }
@@ -285,6 +321,32 @@ use crate::ffi::{DSA_get0_key, DSA_get0_pqg, DSA_set0_key, DSA_set0_pqg};
 mod test {
     use super::*;
     use crate::bn::BigNumContext;
+    use crate::pkey::Params;
+
+    const DSA_SPKI_NO_PARAMS: &[u8] = &[
+        0x30, 0x11, 0x30, 0x09, 0x06, 0x07, 0x2A, 0x86, 0x48, 0xCE, 0x38, 0x04, 0x01, 0x03, 0x04,
+        0x00, 0x02, 0x01, 0x05,
+    ];
+
+    #[test]
+    fn public_key_from_der_rejects_missing_params() {
+        assert!(Dsa::public_key_from_der(DSA_SPKI_NO_PARAMS).is_err());
+    }
+
+    #[test]
+    fn parameter_accessors_handle_missing_params() {
+        let dsa: Dsa<Params> = unsafe { Dsa::from_ptr(cvt_p(ffi::DSA_new()).unwrap()) };
+        assert!(dsa.p_opt().is_none());
+        assert!(dsa.q_opt().is_none());
+        assert!(dsa.g_opt().is_none());
+    }
+
+    #[test]
+    #[should_panic(expected = "DSA has no p parameter")]
+    fn legacy_parameter_accessor_panics_on_missing_param() {
+        let dsa: Dsa<Params> = unsafe { Dsa::from_ptr(cvt_p(ffi::DSA_new()).unwrap()) };
+        let _ = dsa.p();
+    }
 
     #[test]
     pub fn test_generate() {
