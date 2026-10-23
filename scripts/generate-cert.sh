@@ -81,6 +81,12 @@ authorityKeyIdentifier = keyid:always
 basicConstraints = critical,CA:true,pathlen:0
 keyUsage = critical,keyCertSign,cRLSign
 
+[ path_len_ca_1 ]
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid:always
+basicConstraints = critical,CA:true,pathlen:1
+keyUsage = critical,keyCertSign,cRLSign
+
 [ server ]
 subjectKeyIdentifier = hash
 authorityKeyIdentifier = keyid:always
@@ -117,6 +123,10 @@ expired_end=20231214103047Z
 root_subject="/C=AU/ST=Some-State/O=Internet Widgits Pty Ltd"
 server_subject="${root_subject}/CN=foobar.com"
 intermediate_subject="/C=AU/ST=Some-State/O=Internet Widgits Pty Ltd Intermediate"
+path_len_root_subject="/CN=Path Len Rollover Test Root"
+path_len_int2_subject="/CN=Path Len Rollover Test Int2"
+path_len_int1_subject="/CN=Path Len Rollover Test Int1"
+path_len_leaf_subject="/CN=localhost"
 
 reset_ca_database() {
   local serial=$1
@@ -275,6 +285,50 @@ sign \
   "${boring_test}/root-ca.key" "${root_subject}" root_ca 2001 \
   "${active_start}" "${active_end}" "${boring_test}/root-ca-cross.pem"
 
+# Path length chain modeling a self-issued CA key rollover. Existing fixture
+# keys are reused because key uniqueness outside the rollover pair is not part
+# of the behavior under test.
+self_sign \
+  "${boring_test}/root-ca.key" "${path_len_root_subject}" root_ca 4000 \
+  "${active_start}" "${active_end}" \
+  "${boring_test}/path-len-rollover-root.pem"
+sign \
+  "${boring_test}/path-len-rollover-root.pem" \
+  "${boring_test}/root-ca.key" "${boring_test}/root-ca-2.key" \
+  "${path_len_int2_subject}" path_len_ca_1 4001 \
+  "${active_start}" "${active_end}" \
+  "${boring_test}/path-len-rollover-int2.pem"
+sign \
+  "${boring_test}/path-len-rollover-root.pem" \
+  "${boring_test}/root-ca.key" "${boring_test}/root-ca-2.key" \
+  "${path_len_int2_subject}" intermediate_ca 4002 \
+  "${active_start}" "${active_end}" \
+  "${boring_test}/path-len-rollover-int2-pathlen0.pem"
+sign \
+  "${boring_test}/path-len-rollover-int2.pem" \
+  "${boring_test}/root-ca-2.key" "${boring_test}/intermediate-ca.key" \
+  "${path_len_int2_subject}" path_len_ca_1 4003 \
+  "${active_start}" "${active_end}" \
+  "${boring_test}/path-len-rollover-rollover.pem"
+sign \
+  "${boring_test}/path-len-rollover-int2.pem" \
+  "${boring_test}/root-ca-2.key" "${boring_test}/intermediate-ca.key" \
+  "${path_len_int2_subject}" intermediate_ca 4004 \
+  "${active_start}" "${active_end}" \
+  "${boring_test}/path-len-rollover-rollover-pathlen0.pem"
+sign \
+  "${boring_test}/path-len-rollover-rollover.pem" \
+  "${boring_test}/intermediate-ca.key" "${boring_test}/key.pem" \
+  "${path_len_int1_subject}" root_ca 4005 \
+  "${active_start}" "${active_end}" \
+  "${boring_test}/path-len-rollover-int1.pem"
+sign \
+  "${boring_test}/path-len-rollover-int1.pem" \
+  "${boring_test}/key.pem" "${boring_test}/root-ca.key" \
+  "${path_len_leaf_subject}" server 4006 \
+  "${active_start}" "${active_end}" \
+  "${boring_test}/path-len-rollover-leaf.pem"
+
 cat "${boring_ssl_test}/cert.pem" "${boring_test}/root-ca.pem" \
   >"${boring_test}/certs.pem"
 
@@ -326,6 +380,13 @@ chmod 0644 \
   "${boring_test}/cert-with-intermediate.pem" \
   "${boring_test}/certs.pem" \
   "${boring_test}/intermediate-ca.pem" \
+  "${boring_test}/path-len-rollover-int1.pem" \
+  "${boring_test}/path-len-rollover-int2.pem" \
+  "${boring_test}/path-len-rollover-int2-pathlen0.pem" \
+  "${boring_test}/path-len-rollover-leaf.pem" \
+  "${boring_test}/path-len-rollover-rollover.pem" \
+  "${boring_test}/path-len-rollover-rollover-pathlen0.pem" \
+  "${boring_test}/path-len-rollover-root.pem" \
   "${boring_test}/root-ca.pem" \
   "${boring_test}/root-ca-2.pem" \
   "${boring_test}/root-ca-cross.pem" \
