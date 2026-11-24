@@ -1843,17 +1843,16 @@ impl SslContextBuilder {
             }
         }
 
+        let table: &'static _ = &ffi::SSL_PRIVATE_KEY_METHOD {
+            sign: Some(callbacks::raw_sign::<M, ContextPrivateKeyMethodSource>),
+            decrypt: Some(callbacks::raw_decrypt::<M, ContextPrivateKeyMethodSource>),
+            complete: Some(callbacks::raw_complete::<M, ContextPrivateKeyMethodSource>),
+        };
+
         unsafe {
             self.replace_ex_data(SslContext::cached_ex_index::<M>(), method);
 
-            ffi::SSL_CTX_set_private_key_method(
-                self.as_ptr(),
-                &ffi::SSL_PRIVATE_KEY_METHOD {
-                    sign: Some(callbacks::raw_sign::<M, ContextPrivateKeyMethodSource>),
-                    decrypt: Some(callbacks::raw_decrypt::<M, ContextPrivateKeyMethodSource>),
-                    complete: Some(callbacks::raw_complete::<M, ContextPrivateKeyMethodSource>),
-                },
-            );
+            ffi::SSL_CTX_set_private_key_method(self.as_ptr(), table);
         }
     }
 

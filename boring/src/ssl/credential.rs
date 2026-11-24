@@ -180,16 +180,18 @@ impl SslCredentialBuilder {
             }
         }
 
+        let table: &'static _ = &ffi::SSL_PRIVATE_KEY_METHOD {
+            sign: Some(callbacks::raw_sign::<M, CredentialPrivateKeyMethodSource>),
+            decrypt: Some(callbacks::raw_decrypt::<M, CredentialPrivateKeyMethodSource>),
+            complete: Some(callbacks::raw_complete::<M, CredentialPrivateKeyMethodSource>),
+        };
+
         unsafe {
             self.replace_ex_data(SslCredential::cached_ex_index::<M>(), method);
 
             cvt_0i(ffi::SSL_CREDENTIAL_set_private_key_method(
                 self.0.as_ptr(),
-                &ffi::SSL_PRIVATE_KEY_METHOD {
-                    sign: Some(callbacks::raw_sign::<M, CredentialPrivateKeyMethodSource>),
-                    decrypt: Some(callbacks::raw_decrypt::<M, CredentialPrivateKeyMethodSource>),
-                    complete: Some(callbacks::raw_complete::<M, CredentialPrivateKeyMethodSource>),
-                },
+                table,
             ))
             .map(|_| ())
         }
