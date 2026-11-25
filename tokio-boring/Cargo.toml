@@ -38,6 +38,7 @@ fips-precompiled = ["fips"]
 antidote = { workspace = true }
 boring = { workspace = true, default-features = false }
 boring-sys = { workspace = true, default-features = false }
+foreign-types = { workspace = true }
 linked_hash_set = { workspace = true }
 tokio = { workspace = true, features = ["time"] }
 

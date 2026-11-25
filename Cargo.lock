@@ -912,6 +912,7 @@ dependencies = [
  "anyhow",
  "boring",
  "boring-sys",
+ "foreign-types",
  "futures",
  "libc",
  "linked_hash_set",

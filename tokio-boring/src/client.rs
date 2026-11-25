@@ -10,7 +10,7 @@ use antidote::Mutex;
 use boring::error::ErrorStack;
 use boring::ex_data::Index;
 use boring::ssl::{
-    self, ConnectConfiguration, Ssl, SslConnector, SslConnectorBuilder, SslRef, SslSession,
+    ConnectConfiguration, Ssl, SslConnector, SslConnectorBuilder, SslRef, SslSession,
     SslSessionCacheMode, SslVersion,
 };
 use linked_hash_set::LinkedHashSet;
@@ -297,7 +297,7 @@ where
     {
         let ssl = self
             .setup_ssl(target, session_partition)
-            .map_err(|error| HandshakeError(ssl::HandshakeError::SetupFailure(error)))?;
+            .map_err(HandshakeError::setup)?;
 
         SslStreamBuilder::new(ssl, stream).connect().await
     }
