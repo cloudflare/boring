@@ -1,4 +1,4 @@
-use super::{SslContextBuilder, SslContextCallbacks, SslRef};
+use super::{SslContextBuilder, SslContextOwnership, SslRef};
 use crate::error::ErrorStack;
 use crate::ffi;
 use foreign_types::ForeignTypeRef;
@@ -63,7 +63,7 @@ impl<C: CertificateCompressor> DynCertificateCompressor for C {
     }
 }
 
-impl SslContextCallbacks {
+impl SslContextOwnership {
     fn certificate_compressor_index(algorithm: CertificateCompressionAlgorithm) -> usize {
         usize::from(algorithm.0)
             .checked_sub(1)
@@ -124,7 +124,8 @@ impl SslContextBuilder {
         if !success {
             return Err(ErrorStack::get());
         }
-        self.callbacks_mut()
+        self.try_ownership_mut()
+            .expect("failed to initialize SSL context ownership state")
             .insert_certificate_compressor(compressor);
         Ok(())
     }
@@ -148,8 +149,8 @@ where
 
     let ssl_context = ssl.ssl_context();
     let compressor = ssl_context
-        .callbacks()
-        .and_then(|callbacks| callbacks.certificate_compressor(C::ALGORITHM))
+        .ownership()
+        .and_then(|ownership| ownership.certificate_compressor(C::ALGORITHM))
         .expect("BUG: certificate compression missed");
 
     // SAFETY: BoringSSL passes a span backed by the certificate message.
@@ -181,8 +182,8 @@ where
 
     let ssl_context = ssl.ssl_context();
     let compressor = ssl_context
-        .callbacks()
-        .and_then(|callbacks| callbacks.certificate_compressor(C::ALGORITHM))
+        .ownership()
+        .and_then(|ownership| ownership.certificate_compressor(C::ALGORITHM))
         .expect("BUG: certificate compression missed");
 
     let Ok(mut decompression_buffer) = CryptoBufferBuilder::with_capacity(uncompressed_len) else {

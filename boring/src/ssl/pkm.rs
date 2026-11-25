@@ -133,10 +133,13 @@ pkm!(
     corresponds = SSL_CTX_set_private_key_method,
     get_owner = |ssl| Some(ssl.ssl_context()),
     get_callback = |owner| owner
-        .callbacks()
-        .and_then(|callbacks| callbacks.private_key_method.as_deref()),
+        .ownership()
+        .and_then(|ownership| ownership.private_key_method.as_deref()),
     set = |builder, method, table| {
-        builder.callbacks_mut().private_key_method = Some(Box::new(method));
+        builder
+            .try_ownership_mut()
+            .expect("failed to initialize SSL context ownership state")
+            .private_key_method = Some(Box::new(method));
 
         unsafe {
             ffi::SSL_CTX_set_private_key_method(builder.as_ptr(), table);

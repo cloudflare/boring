@@ -1,20 +1,18 @@
 #[cfg(feature = "rpk")]
 use crate::cvt_p;
 use crate::error::ErrorStack;
-use crate::ex_data::{Index, LazyIndex};
+use crate::ex_data::{
+    api, has_ownership_ex_data, mutable_api, ownership_ex_data, try_ensure_ownership_ex_data,
+    ExData, ExDataMut, GetExData, LazyIndex, SetExData,
+};
 use crate::pkey::{PKeyRef, Private};
-use crate::{cvt_0i, cvt_n, ffi, free_data_box};
+use crate::{cvt_0i, ffi};
 use foreign_types::{ForeignType, ForeignTypeRef};
 use openssl_macros::corresponds;
-use std::any::TypeId;
-use std::collections::HashMap;
 use std::ffi::{c_int, c_void};
 use std::mem;
+#[cfg(feature = "rpk")]
 use std::ptr;
-use std::sync::{LazyLock, Mutex};
-
-static SSL_CREDENTIAL_INDEXES: LazyLock<Mutex<HashMap<TypeId, c_int>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
 static SSL_CREDENTIAL_OWNERSHIP_INDEX: LazyIndex<SslCredential, SslCredentialOwnership> =
     LazyIndex::new();
 
@@ -48,99 +46,65 @@ impl SslCredential {
             )?)))
         }
     }
-
-    /// Returns a new extra data index.
-    ///
-    /// Each invocation of this function is guaranteed to return a distinct index. These can be used
-    /// to store data in the context that can be retrieved later by callbacks, for example.
-    #[corresponds(SSL_C_get_ex_new_index)]
-    pub fn new_ex_index<T>() -> Result<Index<Self, T>, ErrorStack>
-    where
-        T: 'static + Sync + Send,
-    {
-        unsafe {
-            ffi::init();
-            let idx = cvt_n(get_new_ssl_credential_idx(Some(free_data_box::<T>)))?;
-            Ok(Index::from_raw(idx))
-        }
-    }
-
-    // FIXME should return a result?
-    pub(crate) fn cached_ex_index<T>() -> Index<Self, T>
-    where
-        T: 'static + Sync + Send,
-    {
-        unsafe {
-            let idx = *SSL_CREDENTIAL_INDEXES
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .entry(TypeId::of::<T>())
-                .or_insert_with(|| Self::new_ex_index::<T>().unwrap().as_raw());
-            Index::from_raw(idx)
-        }
-    }
 }
 
 impl SslCredentialRef {
     pub(crate) fn ownership(&self) -> Option<&SslCredentialOwnership> {
-        let index = SSL_CREDENTIAL_OWNERSHIP_INDEX.get()?;
-        let ownership: *mut SslCredentialOwnership =
-            unsafe { ffi::SSL_CREDENTIAL_get_ex_data(self.as_ptr(), index.as_raw()).cast() };
-        unsafe { ownership.as_ref() }
-    }
-
-    /// Returns a reference to the extra data at the specified index.
-    #[corresponds(SSL_CREDENTIAL_get_ex_data)]
-    #[must_use]
-    pub fn ex_data<T>(&self, index: Index<SslCredential, T>) -> Option<&T> {
-        unsafe {
-            let data = ffi::SSL_CREDENTIAL_get_ex_data(self.as_ptr(), index.as_raw());
-            if data.is_null() {
-                None
-            } else {
-                Some(&*(data as *const T))
-            }
+        if !has_ownership_ex_data::<Self>(self.as_ptr()) {
+            return None;
         }
-    }
-
-    // Unsafe because SSL contexts are not guaranteed to be unique, we call
-    // this only from SslCredentialBuilder.
-    #[corresponds(SSL_CREDENTIAL_get_ex_data)]
-    pub(crate) unsafe fn ex_data_mut<T>(
-        &mut self,
-        index: Index<SslCredential, T>,
-    ) -> Option<&mut T> {
-        let data = ffi::SSL_CREDENTIAL_get_ex_data(self.as_ptr(), index.as_raw());
-        if data.is_null() {
-            None
-        } else {
-            Some(&mut *data.cast::<T>())
-        }
-    }
-
-    // Unsafe because SSL contexts are not guaranteed to be unique, we call
-    // this only from SslCredentialBuilder.
-    #[corresponds(SSL_CREDENTIAL_set_ex_data)]
-    pub(crate) unsafe fn replace_ex_data<T>(
-        &mut self,
-        index: Index<SslCredential, T>,
-        data: T,
-    ) -> Option<T> {
-        if let Some(old) = self.ex_data_mut(index) {
-            return Some(mem::replace(old, data));
-        }
-
-        unsafe {
-            let data = Box::into_raw(Box::new(data)).cast::<c_void>();
-            ffi::SSL_CREDENTIAL_set_ex_data(self.as_ptr(), index.as_raw(), data);
-        }
-
-        None
+        let ownership = ownership_ex_data::<Self>(self.as_ptr());
+        Some(unsafe { &*ownership })
     }
 }
 
 /// A builder for [`SslCredential`]
 pub struct SslCredentialBuilder(SslCredential);
+
+unsafe impl ExData for SslCredential {
+    type Owner = SslCredential;
+    type Ref = SslCredentialRef;
+    type Ownership = SslCredentialOwnership;
+
+    const NEW_INDEX: crate::ex_data::NewExDataIndex = ffi::SSL_CREDENTIAL_get_ex_new_index;
+    const GET: GetExData<Self::Ref> = unsafe {
+        mem::transmute::<
+            unsafe extern "C" fn(*const ffi::SSL_CREDENTIAL, c_int) -> *mut c_void,
+            GetExData<Self::Ref>,
+        >(ffi::SSL_CREDENTIAL_get_ex_data)
+    };
+    const OWNERSHIP_INDEX: &'static LazyIndex<Self::Owner, Self::Ownership> =
+        &SSL_CREDENTIAL_OWNERSHIP_INDEX;
+}
+
+unsafe impl ExData for SslCredentialRef {
+    type Owner = SslCredential;
+    type Ref = SslCredentialRef;
+    type Ownership = SslCredentialOwnership;
+
+    const NEW_INDEX: crate::ex_data::NewExDataIndex = <SslCredential as ExData>::NEW_INDEX;
+    const GET: GetExData<Self::Ref> = <SslCredential as ExData>::GET;
+    const OWNERSHIP_INDEX: &'static LazyIndex<Self::Owner, Self::Ownership> =
+        <SslCredential as ExData>::OWNERSHIP_INDEX;
+}
+
+unsafe impl ExData for SslCredentialBuilder {
+    type Owner = SslCredential;
+    type Ref = SslCredentialRef;
+    type Ownership = SslCredentialOwnership;
+
+    const NEW_INDEX: crate::ex_data::NewExDataIndex = <SslCredential as ExData>::NEW_INDEX;
+    const GET: GetExData<Self::Ref> = <SslCredential as ExData>::GET;
+    const OWNERSHIP_INDEX: &'static LazyIndex<Self::Owner, Self::Ownership> =
+        <SslCredential as ExData>::OWNERSHIP_INDEX;
+}
+
+unsafe impl ExDataMut for SslCredentialBuilder {
+    const SET: SetExData<Self::Ref> = ffi::SSL_CREDENTIAL_set_ex_data;
+}
+
+api!(receiver = SslCredentialRef, owner = SslCredential, data = T,);
+mutable_api!(mut_receiver = SslCredentialBuilder, owner = SslCredential,);
 
 impl SslCredentialBuilder {
     pub(crate) fn as_ptr(&self) -> *mut ffi::SSL_CREDENTIAL {
@@ -148,33 +112,8 @@ impl SslCredentialBuilder {
     }
 
     pub(crate) fn try_ownership_mut(&mut self) -> Result<&mut SslCredentialOwnership, ErrorStack> {
-        let index = SSL_CREDENTIAL_OWNERSHIP_INDEX.get_or_try_init(SslCredential::new_ex_index)?;
-        let ownership: *mut SslCredentialOwnership =
-            unsafe { ffi::SSL_CREDENTIAL_get_ex_data(self.as_ptr(), index.as_raw()).cast() };
-        if !ownership.is_null() {
-            return Ok(unsafe { &mut *ownership });
-        }
-
-        let mut ownership = Box::new(SslCredentialOwnership::default());
-        unsafe {
-            cvt_0i(ffi::SSL_CREDENTIAL_set_ex_data(
-                self.as_ptr(),
-                index.as_raw(),
-                ptr::from_mut(ownership.as_mut()).cast(),
-            ))?;
-        }
-        Ok(Box::leak(ownership))
-    }
-
-    /// Sets or overwrites the extra data at the specified index.
-    ///
-    /// This can be used to provide data to callbacks registered with the context. Use the
-    /// `SslCredential::new_ex_index` method to create an `Index`.
-    ///
-    /// Any previous value will be returned and replaced by the new one.
-    #[corresponds(SSL_CREDENTIAL_set_ex_data)]
-    pub fn replace_ex_data<T>(&mut self, index: Index<SslCredential, T>, data: T) -> Option<T> {
-        unsafe { self.0.replace_ex_data(index, data) }
+        let ownership = try_ensure_ownership_ex_data::<Self>(self.as_ptr())?;
+        Ok(unsafe { &mut *ownership })
     }
 
     // Sets the private key of the credential.
@@ -221,10 +160,6 @@ impl SslCredentialBuilder {
     pub fn build(self) -> SslCredential {
         self.0
     }
-}
-
-unsafe fn get_new_ssl_credential_idx(f: ffi::CRYPTO_EX_free) -> c_int {
-    ffi::SSL_CREDENTIAL_get_ex_new_index(0, ptr::null_mut(), ptr::null_mut(), None, f)
 }
 
 #[cfg(all(test, feature = "rpk"))]
