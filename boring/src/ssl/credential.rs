@@ -1,7 +1,7 @@
 #[cfg(feature = "rpk")]
 use crate::cvt_p;
 use crate::error::ErrorStack;
-use crate::ex_data::Index;
+use crate::ex_data::{Index, LazyIndex};
 use crate::pkey::{PKeyRef, Private};
 use crate::{cvt_0i, cvt_n, ffi, free_data_box};
 use foreign_types::{ForeignType, ForeignTypeRef};
@@ -15,6 +15,13 @@ use std::sync::{LazyLock, Mutex};
 
 static SSL_CREDENTIAL_INDEXES: LazyLock<Mutex<HashMap<TypeId, c_int>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+static SSL_CREDENTIAL_OWNERSHIP_INDEX: LazyIndex<SslCredential, SslCredentialOwnership> =
+    LazyIndex::new();
+
+#[derive(Default)]
+pub(crate) struct SslCredentialOwnership {
+    pub(crate) private_key_method: Option<Box<dyn crate::ssl::PrivateKeyMethod>>,
+}
 
 foreign_type_and_impl_send_sync! {
     type CType = ffi::SSL_CREDENTIAL;
@@ -75,6 +82,13 @@ impl SslCredential {
 }
 
 impl SslCredentialRef {
+    pub(crate) fn ownership(&self) -> Option<&SslCredentialOwnership> {
+        let index = SSL_CREDENTIAL_OWNERSHIP_INDEX.get()?;
+        let ownership: *mut SslCredentialOwnership =
+            unsafe { ffi::SSL_CREDENTIAL_get_ex_data(self.as_ptr(), index.as_raw()).cast() };
+        unsafe { ownership.as_ref() }
+    }
+
     /// Returns a reference to the extra data at the specified index.
     #[corresponds(SSL_CREDENTIAL_get_ex_data)]
     #[must_use]
@@ -131,6 +145,25 @@ pub struct SslCredentialBuilder(SslCredential);
 impl SslCredentialBuilder {
     pub(crate) fn as_ptr(&self) -> *mut ffi::SSL_CREDENTIAL {
         self.0.as_ptr()
+    }
+
+    pub(crate) fn try_ownership_mut(&mut self) -> Result<&mut SslCredentialOwnership, ErrorStack> {
+        let index = SSL_CREDENTIAL_OWNERSHIP_INDEX.get_or_try_init(SslCredential::new_ex_index)?;
+        let ownership: *mut SslCredentialOwnership =
+            unsafe { ffi::SSL_CREDENTIAL_get_ex_data(self.as_ptr(), index.as_raw()).cast() };
+        if !ownership.is_null() {
+            return Ok(unsafe { &mut *ownership });
+        }
+
+        let mut ownership = Box::new(SslCredentialOwnership::default());
+        unsafe {
+            cvt_0i(ffi::SSL_CREDENTIAL_set_ex_data(
+                self.as_ptr(),
+                index.as_raw(),
+                ptr::from_mut(ownership.as_mut()).cast(),
+            ))?;
+        }
+        Ok(Box::leak(ownership))
     }
 
     /// Sets or overwrites the extra data at the specified index.

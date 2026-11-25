@@ -1,4 +1,4 @@
-use super::{callbacks, SslContext, SslContextBuilder, SslContextRef, SslRef, SslVersion};
+use super::{callbacks, SslContextBuilder, SslContextRef, SslRef, SslVersion};
 use crate::error::ErrorStack;
 use crate::ffi::{SSL_SESSION_get_master_key, SSL_SESSION_up_ref};
 use crate::hmac::HmacCtxRef;
@@ -248,11 +248,8 @@ impl SslContextBuilder {
         self.ctx.check_x509();
 
         unsafe {
-            self.replace_ex_data(SslContext::cached_ex_index::<F>(), callback);
-            ffi::SSL_CTX_set_tlsext_ticket_key_cb(
-                self.as_ptr(),
-                Some(callbacks::raw_ticket_key::<F>),
-            )
+            self.callbacks_mut().ticket_key = Some(Box::new(callback));
+            ffi::SSL_CTX_set_tlsext_ticket_key_cb(self.as_ptr(), Some(callbacks::raw_ticket_key))
         };
     }
 
@@ -295,8 +292,8 @@ impl SslContextBuilder {
         F: Fn(&mut SslRef, SslSession) + 'static + Sync + Send,
     {
         unsafe {
-            self.replace_ex_data(SslContext::cached_ex_index::<F>(), callback);
-            ffi::SSL_CTX_sess_set_new_cb(self.as_ptr(), Some(callbacks::raw_new_session::<F>));
+            self.callbacks_mut().new_session = Some(Box::new(callback));
+            ffi::SSL_CTX_sess_set_new_cb(self.as_ptr(), Some(callbacks::raw_new_session));
         }
     }
 
@@ -309,11 +306,8 @@ impl SslContextBuilder {
         F: Fn(&SslContextRef, &SslSessionRef) + 'static + Sync + Send,
     {
         unsafe {
-            self.replace_ex_data(SslContext::cached_ex_index::<F>(), callback);
-            ffi::SSL_CTX_sess_set_remove_cb(
-                self.as_ptr(),
-                Some(callbacks::raw_remove_session::<F>),
-            );
+            self.callbacks_mut().remove_session = Some(Box::new(callback));
+            ffi::SSL_CTX_sess_set_remove_cb(self.as_ptr(), Some(callbacks::raw_remove_session));
         }
     }
 
@@ -326,7 +320,7 @@ impl SslContextBuilder {
     ///
     /// # Safety
     ///
-    /// The returned [`SslSession`] must not be associated with a different [`SslContext`].
+    /// The returned [`SslSession`] must not be associated with a different [`SslContext`](super::SslContext).
     #[corresponds(SSL_CTX_sess_set_get_cb)]
     pub unsafe fn set_get_session_callback<F>(&mut self, callback: F)
     where
@@ -335,9 +329,9 @@ impl SslContextBuilder {
             + Sync
             + Send,
     {
-        self.replace_ex_data(SslContext::cached_ex_index::<F>(), callback);
+        self.callbacks_mut().get_session = Some(Box::new(callback));
         unsafe {
-            ffi::SSL_CTX_sess_set_get_cb(self.as_ptr(), Some(callbacks::raw_get_session::<F>));
+            ffi::SSL_CTX_sess_set_get_cb(self.as_ptr(), Some(callbacks::raw_get_session));
         }
     }
 

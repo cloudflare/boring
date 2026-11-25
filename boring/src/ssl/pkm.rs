@@ -98,10 +98,7 @@ macro_rules! pkm {
                 ($get_owner).map(ToOwned::to_owned)
             }
 
-            fn get_callback<M>($owner_ref: &Self::Owner) -> Option<&M>
-            where
-                M: PrivateKeyMethod,
-            {
+            fn get_callback($owner_ref: &Self::Owner) -> Option<&dyn PrivateKeyMethod> {
                 $get_callback
             }
         }
@@ -118,9 +115,9 @@ macro_rules! pkm {
                 let $this = self;
                 let $method = method;
                 let $table: &'static _ = &ffi::SSL_PRIVATE_KEY_METHOD {
-                    sign: Some(callbacks::raw_sign::<M, $source>),
-                    decrypt: Some(callbacks::raw_decrypt::<M, $source>),
-                    complete: Some(callbacks::raw_complete::<M, $source>),
+                    sign: Some(callbacks::raw_sign::<$source>),
+                    decrypt: Some(callbacks::raw_decrypt::<$source>),
+                    complete: Some(callbacks::raw_complete::<$source>),
                 };
 
                 $set
@@ -135,9 +132,11 @@ pkm!(
     builder = SslContextBuilder,
     corresponds = SSL_CTX_set_private_key_method,
     get_owner = |ssl| Some(ssl.ssl_context()),
-    get_callback = |owner| owner.ex_data(SslContext::cached_ex_index::<M>()),
+    get_callback = |owner| owner
+        .callbacks()
+        .and_then(|callbacks| callbacks.private_key_method.as_deref()),
     set = |builder, method, table| {
-        builder.replace_ex_data(SslContext::cached_ex_index::<M>(), method);
+        builder.callbacks_mut().private_key_method = Some(Box::new(method));
 
         unsafe {
             ffi::SSL_CTX_set_private_key_method(builder.as_ptr(), table);
@@ -152,9 +151,11 @@ pkm!(
     builder = SslCredentialBuilder,
     corresponds = SSL_CREDENTIAL_set_private_key_method,
     get_owner = |ssl| ssl.selected_credential(),
-    get_callback = |owner| owner.ex_data(SslCredential::cached_ex_index::<M>()),
+    get_callback = |owner| owner
+        .ownership()
+        .and_then(|ownership| ownership.private_key_method.as_deref()),
     set = |builder, method, table| -> Result<(), ErrorStack> {
-        builder.replace_ex_data(SslCredential::cached_ex_index::<M>(), method);
+        builder.try_ownership_mut()?.private_key_method = Some(Box::new(method));
 
         unsafe {
             cvt_0i(ffi::SSL_CREDENTIAL_set_private_key_method(

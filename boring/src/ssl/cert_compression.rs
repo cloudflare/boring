@@ -1,4 +1,4 @@
-use super::{SslContext, SslContextBuilder, SslRef};
+use super::{SslContextBuilder, SslContextCallbacks, SslRef};
 use crate::error::ErrorStack;
 use crate::ffi;
 use foreign_types::ForeignTypeRef;
@@ -48,6 +48,44 @@ pub trait CertificateCompressor: Send + Sync + 'static {
     }
 }
 
+pub(super) trait DynCertificateCompressor: Send + Sync {
+    fn compress(&self, input: &[u8], output: &mut dyn Write) -> io::Result<()>;
+    fn decompress(&self, input: &[u8], output: &mut dyn Write) -> io::Result<()>;
+}
+
+impl<C: CertificateCompressor> DynCertificateCompressor for C {
+    fn compress(&self, input: &[u8], mut output: &mut dyn Write) -> io::Result<()> {
+        self.compress(input, &mut output)
+    }
+
+    fn decompress(&self, input: &[u8], mut output: &mut dyn Write) -> io::Result<()> {
+        self.decompress(input, &mut output)
+    }
+}
+
+impl SslContextCallbacks {
+    fn certificate_compressor_index(algorithm: CertificateCompressionAlgorithm) -> usize {
+        usize::from(algorithm.0)
+            .checked_sub(1)
+            .filter(|&index| index < 2)
+            .expect("BUG: unsupported certificate compression algorithm")
+    }
+
+    fn insert_certificate_compressor<C: CertificateCompressor>(&mut self, compressor: C) {
+        let index = Self::certificate_compressor_index(C::ALGORITHM);
+        self.certificate_compressors
+            .get_or_insert_with(|| Box::new([None, None]))[index] = Some(Box::new(compressor));
+    }
+
+    fn certificate_compressor(
+        &self,
+        algorithm: CertificateCompressionAlgorithm,
+    ) -> Option<&dyn DynCertificateCompressor> {
+        let index = Self::certificate_compressor_index(algorithm);
+        self.certificate_compressors.as_ref()?[index].as_deref()
+    }
+}
+
 impl SslContextBuilder {
     /// Registers a certificate compression algorithm.
     ///
@@ -86,7 +124,8 @@ impl SslContextBuilder {
         if !success {
             return Err(ErrorStack::get());
         }
-        self.replace_ex_data(SslContext::cached_ex_index::<C>(), compressor);
+        self.callbacks_mut()
+            .insert_certificate_compressor(compressor);
         Ok(())
     }
 }
@@ -109,7 +148,8 @@ where
 
     let ssl_context = ssl.ssl_context();
     let compressor = ssl_context
-        .ex_data(SslContext::cached_ex_index::<C>())
+        .callbacks()
+        .and_then(|callbacks| callbacks.certificate_compressor(C::ALGORITHM))
         .expect("BUG: certificate compression missed");
 
     // SAFETY: BoringSSL passes a span backed by the certificate message.
@@ -141,7 +181,8 @@ where
 
     let ssl_context = ssl.ssl_context();
     let compressor = ssl_context
-        .ex_data(SslContext::cached_ex_index::<C>())
+        .callbacks()
+        .and_then(|callbacks| callbacks.certificate_compressor(C::ALGORITHM))
         .expect("BUG: certificate compression missed");
 
     let Ok(mut decompression_buffer) = CryptoBufferBuilder::with_capacity(uncompressed_len) else {

@@ -79,7 +79,8 @@ use std::sync::{Arc, LazyLock, Mutex};
 use crate::dh::DhRef;
 use crate::ec::EcKeyRef;
 use crate::error::ErrorStack;
-use crate::ex_data::Index;
+use crate::ex_data::{Index, LazyIndex};
+use crate::hmac::HmacCtxRef;
 #[cfg(feature = "rpk")]
 use crate::pkey::Public;
 use crate::pkey::{HasPrivate, Id, PKeyRef, Params, Private};
@@ -88,6 +89,7 @@ use crate::ssl::bio::BioMethod;
 use crate::ssl::callbacks::*;
 use crate::ssl::error::InnerError;
 use crate::stack::{Stack, StackRef};
+use crate::symm::CipherCtxRef;
 use crate::try_int;
 #[cfg(feature = "credential")]
 use crate::util::ForeignTypeRefExt;
@@ -458,14 +460,20 @@ impl NameType {
     }
 }
 
-static INDEXES: LazyLock<Mutex<HashMap<TypeId, c_int>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
 static SSL_INDEXES: LazyLock<Mutex<HashMap<TypeId, c_int>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static SESSION_CTX_INDEX: LazyLock<Index<Ssl, SslContext>> =
     LazyLock::new(|| Ssl::new_ex_index().unwrap());
 static X509_FLAG_INDEX: LazyLock<Index<SslContext, bool>> =
     LazyLock::new(|| SslContext::new_ex_index().unwrap());
+#[cold]
+#[inline(never)]
+fn panic_shared_cert_store_mutation() -> ! {
+    panic!(
+        "Shared X509Store can't be mutated. Use set_cert_store_builder() instead of set_cert_store()
+            or completely finish building the cert store setting it."
+    );
+}
 
 /// An error returned from the SNI callback.
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -926,8 +934,6 @@ impl Ssl3AlertLevel {
 /// A builder for `SslContext`s.
 pub struct SslContextBuilder {
     ctx: SslContext,
-    /// If it's not shared, it can be exposed as mutable
-    has_shared_cert_store: bool,
 }
 
 impl SslContextBuilder {
@@ -961,7 +967,6 @@ impl SslContextBuilder {
     pub unsafe fn from_ptr(ctx: *mut ffi::SSL_CTX) -> Self {
         Self {
             ctx: unsafe { SslContext::from_ptr(ctx) },
-            has_shared_cert_store: false,
         }
     }
 
@@ -1016,11 +1021,11 @@ impl SslContextBuilder {
         // There's no way to get a mutable reference to the `Ssl` or `SslContext`, which
         // is what you need to register a new callback.
         // See the NOTE in `ssl_raw_verify` for confirmation.
-        self.replace_ex_data(SslContext::cached_ex_index::<F>(), callback);
+        self.callbacks_mut().cert_verify = Some(Box::new(callback));
         unsafe {
             ffi::SSL_CTX_set_cert_verify_callback(
                 self.as_ptr(),
-                Some(raw_cert_verify::<F>),
+                Some(raw_cert_verify),
                 ptr::null_mut(),
             );
         }
@@ -1060,12 +1065,8 @@ impl SslContextBuilder {
         self.ctx.check_x509();
 
         unsafe {
-            self.replace_ex_data(SslContext::cached_ex_index::<F>(), callback);
-            ffi::SSL_CTX_set_verify(
-                self.as_ptr(),
-                c_int::from(mode.bits()),
-                Some(raw_verify::<F>),
-            );
+            self.callbacks_mut().verify = Some(Arc::new(callback));
+            ffi::SSL_CTX_set_verify(self.as_ptr(), c_int::from(mode.bits()), Some(raw_verify));
         }
     }
 
@@ -1089,11 +1090,11 @@ impl SslContextBuilder {
         F: Fn(&mut SslRef) -> Result<(), SslVerifyError> + 'static + Sync + Send,
     {
         unsafe {
-            self.replace_ex_data(SslContext::cached_ex_index::<F>(), callback);
+            self.callbacks_mut().custom_verify = Some(Arc::new(callback));
             ffi::SSL_CTX_set_custom_verify(
                 self.as_ptr(),
                 c_int::from(mode.bits()),
-                Some(raw_custom_verify::<F>),
+                Some(raw_custom_verify),
             );
         }
     }
@@ -1119,10 +1120,9 @@ impl SslContextBuilder {
             // selected, preferring the current context and falling back to the original. Pass the
             // context as that argument so `raw_sni` can look up callback state in the selected
             // context and retain it throughout the invocation.
-            let callback_index = SslContext::cached_ex_index::<F>();
-            self.ctx.replace_ex_data(callback_index, callback);
+            self.callbacks_mut().servername = Some(Box::new(callback));
             ffi::SSL_CTX_set_tlsext_servername_arg(self.as_ptr(), self.as_ptr().cast());
-            ffi::SSL_CTX_set_tlsext_servername_callback(self.as_ptr(), Some(raw_sni::<F>));
+            ffi::SSL_CTX_set_tlsext_servername_callback(self.as_ptr(), Some(raw_sni));
         }
     }
 
@@ -1161,7 +1161,7 @@ impl SslContextBuilder {
     pub fn set_cert_store(&mut self, cert_store: X509Store) {
         self.ctx.check_x509();
 
-        self.has_shared_cert_store = true;
+        self.set_has_shared_cert_store(true);
         unsafe {
             ffi::SSL_CTX_set_cert_store(self.as_ptr(), cert_store.into_ptr());
         }
@@ -1172,7 +1172,7 @@ impl SslContextBuilder {
     pub fn set_cert_store_builder(&mut self, cert_store: X509StoreBuilder) {
         self.ctx.check_x509();
 
-        self.has_shared_cert_store = false;
+        self.set_has_shared_cert_store(false);
         unsafe {
             ffi::SSL_CTX_set_cert_store(self.as_ptr(), cert_store.into_ptr());
         }
@@ -1529,10 +1529,10 @@ impl SslContextBuilder {
         F: for<'a> Fn(&mut SslRef, &'a [u8]) -> Result<&'a [u8], AlpnError> + 'static + Sync + Send,
     {
         unsafe {
-            self.replace_ex_data(SslContext::cached_ex_index::<F>(), callback);
+            self.callbacks_mut().alpn_select = Some(Box::new(callback));
             ffi::SSL_CTX_set_alpn_select_cb(
                 self.as_ptr(),
-                Some(callbacks::raw_alpn_select::<F>),
+                Some(callbacks::raw_alpn_select),
                 ptr::null_mut(),
             );
         }
@@ -1576,11 +1576,8 @@ impl SslContextBuilder {
         F: Fn(ClientHello<'_>) -> Result<SelectCertAction, SelectCertError> + Sync + Send + 'static,
     {
         unsafe {
-            self.replace_ex_data(SslContext::cached_ex_index::<F>(), callback);
-            ffi::SSL_CTX_set_select_certificate_cb(
-                self.as_ptr(),
-                Some(callbacks::raw_select_cert::<F>),
-            );
+            self.callbacks_mut().select_certificate = Some(Box::new(callback));
+            ffi::SSL_CTX_set_select_certificate_cb(self.as_ptr(), Some(callbacks::raw_select_cert));
         }
     }
 
@@ -1612,11 +1609,9 @@ impl SslContextBuilder {
     pub fn cert_store_mut(&mut self) -> &mut X509StoreBuilderRef {
         self.ctx.check_x509();
 
-        assert!(
-            !self.has_shared_cert_store,
-            "Shared X509Store can't be mutated. Use set_cert_store_builder() instead of set_cert_store()
-                or completely finish building the cert store setting it."
-        );
+        if self.ctx.has_shared_cert_store() {
+            panic_shared_cert_store_mutation();
+        }
         // OTOH, it's not safe to return a shared &X509Store when the builder owns it exclusively
 
         unsafe { X509StoreBuilderRef::from_ptr_mut(ffi::SSL_CTX_get_cert_store(self.as_ptr())) }
@@ -1640,10 +1635,10 @@ impl SslContextBuilder {
         F: Fn(&mut SslRef) -> Result<bool, ErrorStack> + 'static + Sync + Send,
     {
         unsafe {
-            self.replace_ex_data(SslContext::cached_ex_index::<F>(), callback);
+            self.callbacks_mut().status = Some(Box::new(callback));
             cvt(ffi::SSL_CTX_set_tlsext_status_cb(
                 self.as_ptr(),
-                Some(raw_tlsext_status::<F>),
+                Some(raw_tlsext_status),
             ))
         }
     }
@@ -1662,8 +1657,8 @@ impl SslContextBuilder {
             + Send,
     {
         unsafe {
-            self.replace_ex_data(SslContext::cached_ex_index::<F>(), callback);
-            ffi::SSL_CTX_set_psk_client_callback(self.as_ptr(), Some(raw_client_psk::<F>));
+            self.callbacks_mut().psk_client = Some(Arc::new(callback));
+            ffi::SSL_CTX_set_psk_client_callback(self.as_ptr(), Some(raw_client_psk));
         }
     }
 
@@ -1692,8 +1687,8 @@ impl SslContextBuilder {
             + Send,
     {
         unsafe {
-            self.replace_ex_data(SslContext::cached_ex_index::<F>(), callback);
-            ffi::SSL_CTX_set_psk_server_callback(self.as_ptr(), Some(raw_server_psk::<F>));
+            self.callbacks_mut().psk_server = Some(Arc::new(callback));
+            ffi::SSL_CTX_set_psk_server_callback(self.as_ptr(), Some(raw_server_psk));
         }
     }
 
@@ -1708,8 +1703,8 @@ impl SslContextBuilder {
         F: Fn(&SslRef, &str) + 'static + Sync + Send,
     {
         unsafe {
-            self.replace_ex_data(SslContext::cached_ex_index::<F>(), callback);
-            ffi::SSL_CTX_set_keylog_callback(self.as_ptr(), Some(callbacks::raw_keylog::<F>));
+            self.callbacks_mut().keylog = Some(Box::new(callback));
+            ffi::SSL_CTX_set_keylog_callback(self.as_ptr(), Some(callbacks::raw_keylog));
         }
     }
 
@@ -1821,8 +1816,8 @@ impl SslContextBuilder {
         F: Fn(&SslRef, SslInfoCallbackMode, SslInfoCallbackValue) + Send + Sync + 'static,
     {
         unsafe {
-            self.replace_ex_data(SslContext::cached_ex_index::<F>(), callback);
-            ffi::SSL_CTX_set_info_callback(self.as_ptr(), Some(callbacks::raw_info_callback::<F>));
+            self.callbacks_mut().info = Some(Box::new(callback));
+            ffi::SSL_CTX_set_info_callback(self.as_ptr(), Some(callbacks::raw_info_callback));
         }
     }
 
@@ -1875,6 +1870,111 @@ foreign_type_and_impl_send_sync! {
     pub struct SslContext;
 }
 
+static SSL_CONTEXT_OWNERSHIP_INDEX: LazyIndex<SslContext, SslContextOwnership> = LazyIndex::new();
+
+#[derive(Default)]
+#[allow(clippy::type_complexity)]
+pub(crate) struct SslContextOwnership {
+    pub(crate) has_shared_cert_store: bool,
+    pub(crate) callbacks: Option<Box<SslContextCallbacks>>,
+}
+
+#[derive(Default)]
+pub(crate) struct SslContextCallbacks {
+    pub(crate) cert_verify: Option<Box<CertVerifyCallback>>,
+    pub(crate) verify: Option<Arc<VerifyCallback>>,
+    pub(crate) custom_verify: Option<Arc<CustomVerifyCallback>>,
+    pub(crate) servername: Option<Box<ServernameCallback>>,
+    pub(crate) ticket_key: Option<Box<TicketKeyCallback>>,
+    pub(crate) alpn_select: Option<Box<AlpnSelectCallback>>,
+    pub(crate) select_certificate: Option<Box<SelectCertificateCallback>>,
+    pub(crate) status: Option<Box<StatusCallback>>,
+    pub(crate) psk_client: Option<Arc<PskClientCallback>>,
+    pub(crate) psk_server: Option<Arc<PskServerCallback>>,
+    pub(crate) new_session: Option<Box<NewSessionCallback>>,
+    pub(crate) remove_session: Option<Box<RemoveSessionCallback>>,
+    pub(crate) get_session: Option<Box<GetSessionCallback>>,
+    pub(crate) keylog: Option<Box<KeylogCallback>>,
+    pub(crate) info: Option<Box<InfoCallback>>,
+    pub(crate) private_key_method: Option<Box<dyn PrivateKeyMethod>>,
+    certificate_compressors:
+        Option<Box<[Option<Box<dyn cert_compression::DynCertificateCompressor>>; 2]>>,
+}
+
+pub(crate) type CertVerifyCallback = dyn Fn(&mut X509StoreContextRef) -> bool + Send + Sync;
+pub(crate) type VerifyCallback = dyn Fn(bool, &mut X509StoreContextRef) -> bool + Send + Sync;
+pub(crate) type CustomVerifyCallback =
+    dyn Fn(&mut SslRef) -> Result<(), SslVerifyError> + Send + Sync;
+pub(crate) type ServernameCallback =
+    dyn Fn(&mut SslRef, &mut SslAlert) -> Result<(), SniError> + Send + Sync;
+pub(crate) type TicketKeyCallback = dyn Fn(
+        &SslRef,
+        &mut [u8; 16],
+        &mut [u8; ffi::EVP_MAX_IV_LENGTH as usize],
+        &mut CipherCtxRef,
+        &mut HmacCtxRef,
+        bool,
+    ) -> TicketKeyCallbackResult
+    + Send
+    + Sync;
+pub(crate) type AlpnSelectCallback =
+    dyn for<'a> Fn(&mut SslRef, &'a [u8]) -> Result<&'a [u8], AlpnError> + Send + Sync;
+pub(crate) type SelectCertificateCallback =
+    dyn for<'a> Fn(ClientHello<'a>) -> Result<SelectCertAction, SelectCertError> + Send + Sync;
+pub(crate) type StatusCallback = dyn Fn(&mut SslRef) -> Result<bool, ErrorStack> + Send + Sync;
+pub(crate) type PskClientCallback = dyn Fn(&mut SslRef, Option<&[u8]>, &mut [u8], &mut [u8]) -> Result<usize, ErrorStack>
+    + Send
+    + Sync;
+pub(crate) type PskServerCallback =
+    dyn Fn(&mut SslRef, Option<&[u8]>, &mut [u8]) -> Result<usize, ErrorStack> + Send + Sync;
+pub(crate) type NewSessionCallback = dyn Fn(&mut SslRef, SslSession) + Send + Sync;
+pub(crate) type RemoveSessionCallback = dyn Fn(&SslContextRef, &SslSessionRef) + Send + Sync;
+pub(crate) type GetSessionCallback =
+    dyn Fn(&mut SslRef, &[u8]) -> Result<Option<SslSession>, GetSessionPendingError> + Send + Sync;
+pub(crate) type KeylogCallback = dyn Fn(&SslRef, &str) + Send + Sync;
+pub(crate) type InfoCallback =
+    dyn Fn(&SslRef, SslInfoCallbackMode, SslInfoCallbackValue) + Send + Sync;
+
+impl fmt::Debug for SslContextCallbacks {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut callbacks = f.debug_set();
+        for (configured, name) in [
+            (self.cert_verify.is_some(), "cert_verify"),
+            (self.verify.is_some(), "verify"),
+            (self.custom_verify.is_some(), "custom_verify"),
+            (self.servername.is_some(), "servername"),
+            (self.ticket_key.is_some(), "ticket_key"),
+            (self.alpn_select.is_some(), "alpn_select"),
+            (self.select_certificate.is_some(), "select_certificate"),
+            (self.status.is_some(), "status"),
+            (self.psk_client.is_some(), "psk_client"),
+            (self.psk_server.is_some(), "psk_server"),
+            (self.new_session.is_some(), "new_session"),
+            (self.remove_session.is_some(), "remove_session"),
+            (self.get_session.is_some(), "get_session"),
+            (self.keylog.is_some(), "keylog"),
+            (self.info.is_some(), "info"),
+            (self.private_key_method.is_some(), "private_key_method"),
+        ] {
+            if configured {
+                callbacks.entry(&name);
+            }
+        }
+        if let Some(compressors) = &self.certificate_compressors {
+            for (index, compressor) in compressors.iter().enumerate() {
+                if compressor.is_some() {
+                    callbacks.entry(&format_args!("certificate_compression({})", index + 1));
+                }
+            }
+        }
+        callbacks.finish()
+    }
+}
+
+fn ssl_context_ownership_index() -> Result<Index<SslContext, SslContextOwnership>, ErrorStack> {
+    SSL_CONTEXT_OWNERSHIP_INDEX.get_or_try_init(SslContext::new_ex_index)
+}
+
 impl Clone for SslContext {
     fn clone(&self) -> Self {
         (**self).to_owned()
@@ -1892,10 +1992,67 @@ impl ToOwned for SslContextRef {
     }
 }
 
-// TODO: add useful info here
+impl SslContextBuilder {
+    fn try_ownership_mut(&mut self) -> Result<&mut SslContextOwnership, ErrorStack> {
+        let index = ssl_context_ownership_index()?;
+        let ownership: *mut SslContextOwnership =
+            unsafe { ffi::SSL_CTX_get_ex_data(self.as_ptr(), index.as_raw()).cast() };
+        if !ownership.is_null() {
+            return Ok(unsafe { &mut *ownership });
+        }
+
+        let mut ownership = Box::new(SslContextOwnership::default());
+        unsafe {
+            cvt(ffi::SSL_CTX_set_ex_data(
+                self.as_ptr(),
+                index.as_raw(),
+                ptr::from_mut(ownership.as_mut()).cast(),
+            ))?;
+        }
+        Ok(Box::leak(ownership))
+    }
+
+    pub(crate) fn callbacks_mut(&mut self) -> &mut SslContextCallbacks {
+        self.try_ownership_mut()
+            .expect("failed to initialize SSL context callback state")
+            .callbacks
+            .get_or_insert_with(|| Box::new(SslContextCallbacks::default()))
+    }
+
+    fn set_has_shared_cert_store(&mut self, value: bool) {
+        self.try_ownership_mut()
+            .expect("failed to set shared certificate store state")
+            .has_shared_cert_store = value;
+    }
+}
+
+impl SslContextRef {
+    pub(crate) fn callbacks(&self) -> Option<&SslContextCallbacks> {
+        let index = SSL_CONTEXT_OWNERSHIP_INDEX.get()?;
+        let ownership: *mut SslContextOwnership =
+            unsafe { ffi::SSL_CTX_get_ex_data(self.as_ptr(), index.as_raw()).cast() };
+        unsafe { ownership.as_ref()?.callbacks.as_deref() }
+    }
+
+    fn has_shared_cert_store(&self) -> bool {
+        let Some(index) = SSL_CONTEXT_OWNERSHIP_INDEX.get() else {
+            return false;
+        };
+        let ownership: *mut SslContextOwnership =
+            unsafe { ffi::SSL_CTX_get_ex_data(self.as_ptr(), index.as_raw()).cast() };
+        unsafe { ownership.as_ref() }.is_some_and(|ownership| ownership.has_shared_cert_store)
+    }
+}
+
 impl fmt::Debug for SslContext {
     fn fmt(&self, fmt: &mut fmt::Formatter) -> fmt::Result {
-        write!(fmt, "SslContext")
+        let mut context = fmt.debug_struct("SslContext");
+        if let Some(callbacks) = self.callbacks() {
+            context.field("callbacks", callbacks);
+        }
+        context
+            .field("shared_cert_store", &self.has_shared_cert_store())
+            .finish()
     }
 }
 
@@ -1918,21 +2075,6 @@ impl SslContext {
             ffi::init();
             let idx = cvt_n(get_new_idx(Some(free_data_box::<T>)))?;
             Ok(Index::from_raw(idx))
-        }
-    }
-
-    // FIXME should return a result?
-    fn cached_ex_index<T>() -> Index<SslContext, T>
-    where
-        T: 'static + Sync + Send,
-    {
-        unsafe {
-            let idx = *INDEXES
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .entry(TypeId::of::<T>())
-                .or_insert_with(|| SslContext::new_ex_index::<T>().unwrap().as_raw());
-            Index::from_raw(idx)
         }
     }
 }
@@ -2184,9 +2326,157 @@ foreign_type_and_impl_send_sync! {
     pub struct Ssl;
 }
 
+static SSL_OWNERSHIP_INDEX: LazyIndex<Ssl, SslOwnership> = LazyIndex::new();
+
+#[derive(Default)]
+pub(crate) struct SslOwnership {
+    pub(crate) callbacks: Option<Box<SslCallbacks>>,
+    pub(crate) task_waker: Option<std::task::Waker>,
+    pub(crate) select_cert_future: async_callbacks::SelectCertFuture<()>,
+    pub(crate) select_cert_action_future: async_callbacks::SelectCertFuture<SelectCertAction>,
+    pub(crate) private_key_method_future:
+        mut_only::MutOnly<Option<async_callbacks::BoxPrivateKeyMethodFuture>>,
+    pub(crate) get_session_future: mut_only::MutOnly<Option<async_callbacks::BoxGetSessionFuture>>,
+    pub(crate) custom_verify_future:
+        mut_only::MutOnly<Option<async_callbacks::BoxCustomVerifyFuture>>,
+}
+
+#[derive(Default)]
+pub(crate) struct SslCallbacks {
+    pub(crate) verify: Option<Arc<SslVerifyCallback>>,
+    pub(crate) custom_verify: Option<Arc<SslCustomVerifyCallback>>,
+    pub(crate) psk_client: Option<Arc<PskClientCallback>>,
+    pub(crate) psk_server: Option<Arc<PskServerCallback>>,
+}
+
+pub(crate) type SslVerifyCallback = dyn Fn(bool, &mut X509StoreContextRef) -> bool + Send + Sync;
+pub(crate) type SslCustomVerifyCallback =
+    dyn Fn(&mut SslRef) -> Result<(), SslVerifyError> + Send + Sync;
+
+fn ssl_ownership_index() -> Result<Index<Ssl, SslOwnership>, ErrorStack> {
+    SSL_OWNERSHIP_INDEX.get_or_try_init(Ssl::new_ex_index)
+}
+
 impl fmt::Debug for Ssl {
     fn fmt(&self, fmt: &mut fmt::Formatter) -> fmt::Result {
         fmt::Debug::fmt(&**self, fmt)
+    }
+}
+
+impl SslRef {
+    fn initialize_ownership(&mut self, context: &SslContextRef) -> Result<(), ErrorStack> {
+        if self.try_ownership().is_some() {
+            return Ok(());
+        }
+
+        let index = ssl_ownership_index()?;
+        let context_callbacks = context.callbacks();
+        let mut ownership = Box::new(SslOwnership {
+            callbacks: Some(Box::new(SslCallbacks {
+                verify: context_callbacks.and_then(|callbacks| callbacks.verify.clone()),
+                custom_verify: context_callbacks
+                    .and_then(|callbacks| callbacks.custom_verify.clone()),
+                psk_client: context_callbacks.and_then(|callbacks| callbacks.psk_client.clone()),
+                psk_server: context_callbacks.and_then(|callbacks| callbacks.psk_server.clone()),
+            })),
+            task_waker: None,
+            select_cert_future: mut_only::MutOnly::new(None),
+            select_cert_action_future: mut_only::MutOnly::new(None),
+            private_key_method_future: mut_only::MutOnly::new(None),
+            get_session_future: mut_only::MutOnly::new(None),
+            custom_verify_future: mut_only::MutOnly::new(None),
+        });
+        unsafe {
+            cvt(ffi::SSL_set_ex_data(
+                self.as_ptr(),
+                index.as_raw(),
+                ptr::from_mut(ownership.as_mut()).cast(),
+            ))?;
+        }
+        let _ = Box::into_raw(ownership);
+        Ok(())
+    }
+
+    fn try_ownership(&self) -> Option<&SslOwnership> {
+        let index = SSL_OWNERSHIP_INDEX.get()?;
+        let ownership: *mut SslOwnership =
+            unsafe { ffi::SSL_get_ex_data(self.as_ptr(), index.as_raw()).cast() };
+        unsafe { ownership.as_ref() }
+    }
+
+    pub(crate) fn ownership(&self) -> &SslOwnership {
+        self.try_ownership().expect("BUG: SSL ownership missing")
+    }
+
+    pub(crate) fn ownership_mut(&mut self) -> &mut SslOwnership {
+        if self.try_ownership().is_none() {
+            let context = self.session_ctx();
+            self.initialize_ownership(&context)
+                .expect("failed to initialize SSL ownership state");
+        }
+        let index = SSL_OWNERSHIP_INDEX
+            .get()
+            .expect("BUG: SSL ownership index missing");
+        let ownership: *mut SslOwnership =
+            unsafe { ffi::SSL_get_ex_data(self.as_ptr(), index.as_raw()).cast() };
+        unsafe { ownership.as_mut() }.expect("BUG: SSL ownership missing")
+    }
+
+    pub(crate) fn callbacks_mut(&mut self) -> &mut SslCallbacks {
+        self.ownership_mut()
+            .callbacks
+            .get_or_insert_with(|| Box::new(SslCallbacks::default()))
+    }
+
+    pub(crate) fn verify_callback(&self) -> Option<Arc<SslVerifyCallback>> {
+        if let Some(ownership) = self.try_ownership() {
+            return ownership
+                .callbacks
+                .as_ref()
+                .and_then(|callbacks| callbacks.verify.clone());
+        }
+        self.session_ctx().callbacks()?.verify.clone()
+    }
+
+    pub(crate) fn custom_verify_callback(&self) -> Option<Arc<SslCustomVerifyCallback>> {
+        if let Some(ownership) = self.try_ownership() {
+            return ownership
+                .callbacks
+                .as_ref()
+                .and_then(|callbacks| callbacks.custom_verify.clone());
+        }
+        self.session_ctx().callbacks()?.custom_verify.clone()
+    }
+
+    pub(crate) fn psk_client_callback(&self) -> Option<Arc<PskClientCallback>> {
+        if let Some(ownership) = self.try_ownership() {
+            return ownership
+                .callbacks
+                .as_ref()
+                .and_then(|callbacks| callbacks.psk_client.clone());
+        }
+        self.session_ctx().callbacks()?.psk_client.clone()
+    }
+
+    pub(crate) fn psk_server_callback(&self) -> Option<Arc<PskServerCallback>> {
+        if let Some(ownership) = self.try_ownership() {
+            return ownership
+                .callbacks
+                .as_ref()
+                .and_then(|callbacks| callbacks.psk_server.clone());
+        }
+        self.session_ctx().callbacks()?.psk_server.clone()
+    }
+
+    pub(crate) fn with_session_callbacks<R>(
+        &mut self,
+        invoke: impl FnOnce(&SslContextCallbacks, &mut Self) -> R,
+    ) -> R {
+        let session_ctx = self.session_ctx();
+        let callbacks = session_ctx
+            .callbacks()
+            .expect("BUG: SSL context callback state missing");
+        invoke(callbacks, self)
     }
 }
 
@@ -2234,6 +2524,7 @@ impl Ssl {
             let ptr = cvt_p(ffi::SSL_new(ctx.as_ptr()))?;
             let mut ssl = Ssl::from_ptr(ptr);
             ssl.set_ex_data(*SESSION_CTX_INDEX, ctx.to_owned());
+            ssl.initialize_ownership(ctx)?;
 
             Ok(ssl)
         }
@@ -2491,11 +2782,11 @@ impl SslRef {
 
         unsafe {
             // this needs to be in an Arc since the callback can register a new callback!
-            self.replace_ex_data(Ssl::cached_ex_index(), Arc::new(callback));
+            self.callbacks_mut().verify = Some(Arc::new(callback));
             ffi::SSL_set_verify(
                 self.as_ptr(),
                 c_int::from(mode.bits()),
-                Some(ssl_raw_verify::<F>),
+                Some(ssl_raw_verify),
             );
         }
     }
@@ -2527,11 +2818,11 @@ impl SslRef {
 
         unsafe {
             // this needs to be in an Arc since the callback can register a new callback!
-            self.replace_ex_data(Ssl::cached_ex_index(), Arc::new(callback));
+            self.callbacks_mut().custom_verify = Some(Arc::new(callback));
             ffi::SSL_set_custom_verify(
                 self.as_ptr(),
                 c_int::from(mode.bits()),
-                Some(ssl_raw_custom_verify::<F>),
+                Some(ssl_raw_custom_verify),
             );
         }
     }
@@ -2933,6 +3224,10 @@ impl SslRef {
         } else {
             None
         };
+        if self.try_ownership().is_none() {
+            let initial_ctx = self.ssl_context().to_owned();
+            self.initialize_ownership(&initial_ctx)?;
+        }
 
         unsafe {
             cvt_p(ffi::SSL_set_SSL_CTX(self.as_ptr(), ctx.as_ptr()))?;
