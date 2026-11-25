@@ -253,7 +253,7 @@ static BIO_METHODS: LazyLock<Mutex<HashMap<CallbackSet, SendBioMethod>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// A BoringSSL method table specialized for `T`.
-pub struct BioMethodTable<T: BioMethod> {
+pub struct BioMethodTable<T> {
     method: NonNull<ffi::BIO_METHOD>,
     _marker: PhantomData<fn(T) -> T>,
 }
@@ -309,8 +309,8 @@ impl<T: BioMethod> BioMethodTable<T> {
     }
 }
 
-unsafe impl<T: BioMethod> Send for BioMethodTable<T> {}
-unsafe impl<T: BioMethod> Sync for BioMethodTable<T> {}
+unsafe impl<T> Send for BioMethodTable<T> {}
+unsafe impl<T> Sync for BioMethodTable<T> {}
 
 struct BioState<T> {
     data: T,
@@ -536,6 +536,24 @@ fn initialize_bio_ownership<T>(
     Ok(())
 }
 
+pub(crate) unsafe fn data_ref<'a, T>(bio: *mut ffi::BIO) -> &'a T {
+    let state = unsafe { ffi::BIO_get_data(bio).cast::<BioState<T>>().as_ref() }
+        .expect("BIO state is missing");
+    &state.data
+}
+
+pub(crate) unsafe fn data_mut<'a, T>(bio: *mut ffi::BIO) -> &'a mut T {
+    let state = unsafe { ffi::BIO_get_data(bio).cast::<BioState<T>>().as_mut() }
+        .expect("BIO state is missing");
+    &mut state.data
+}
+
+pub(crate) unsafe fn take_panic<T>(bio: *mut ffi::BIO) -> Option<Box<dyn Any + Send>> {
+    let state = unsafe { ffi::BIO_get_data(bio).cast::<BioState<T>>().as_mut() }
+        .expect("BIO state is missing");
+    state.panic.take()
+}
+
 unsafe extern "C" fn raw_write<T: BioMethod>(
     bio: *mut ffi::BIO,
     buf: *const c_char,
@@ -551,6 +569,7 @@ unsafe extern "C" fn raw_write<T: BioMethod>(
         if state.is_null() {
             return 0;
         }
+        // SAFETY: BoringSSL only invokes BIO callbacks with a positive length and valid buffer.
         let buf = slice::from_raw_parts(buf.cast(), len);
         match catch_unwind(AssertUnwindSafe(|| (*state).data.write(bio, buf))) {
             Ok(Ok(written)) if written <= len => {
@@ -583,6 +602,7 @@ unsafe extern "C" fn raw_read<T: BioMethod>(
         if state.is_null() {
             return -1;
         }
+        // SAFETY: BoringSSL only invokes BIO callbacks with a positive length and valid buffer.
         let buf = slice::from_raw_parts_mut(buf.cast::<MaybeUninit<u8>>(), len);
         let mut buf = BioReadBuf::uninit(buf);
 

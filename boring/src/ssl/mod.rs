@@ -57,18 +57,18 @@
 //!     }
 //! }
 //! ```
-use foreign_types::{ForeignType, ForeignTypeRef};
+use foreign_types::{ForeignType, ForeignTypeRef, Opaque};
 use openssl_macros::corresponds;
 use std::any::TypeId;
 use std::collections::HashMap;
 use std::convert::TryInto;
-use std::ffi::{c_char, c_int, c_uchar, c_uint, c_void};
+use std::ffi::{c_char, c_int, c_long, c_uchar, c_uint, c_void};
 use std::ffi::{CStr, CString};
 use std::fmt;
 use std::io;
 use std::io::prelude::*;
-use std::marker::PhantomData;
-use std::mem::{self, ManuallyDrop, MaybeUninit};
+use std::mem::{self, MaybeUninit};
+use std::ops::Deref;
 use std::panic::resume_unwind;
 use std::path::Path;
 use std::ptr;
@@ -76,6 +76,7 @@ use std::slice;
 use std::str;
 use std::sync::{Arc, LazyLock, Mutex};
 
+use crate::bio::{self, Bio, BioMethod, BioMethodError, BioMethodTable, BioReadBuf, BioRef};
 use crate::dh::DhRef;
 use crate::ec::EcKeyRef;
 use crate::error::ErrorStack;
@@ -90,7 +91,6 @@ use crate::hmac::HmacCtxRef;
 use crate::pkey::Public;
 use crate::pkey::{HasPrivate, Id, PKeyRef, Params, Private};
 use crate::srtp::{SrtpProtectionProfile, SrtpProtectionProfileRef};
-use crate::ssl::bio::BioMethod;
 use crate::ssl::callbacks::*;
 use crate::ssl::error::InnerError;
 use crate::stack::{Stack, StackRef};
@@ -128,10 +128,10 @@ pub use self::session::{
 };
 
 mod async_callbacks;
-mod bio;
 mod callbacks;
 mod cert_compression;
 mod cipher;
+pub mod connection;
 mod connector;
 #[cfg(feature = "credential")]
 mod credential;
@@ -2283,17 +2283,19 @@ impl ClientHello<'_> {
     }
 }
 
-foreign_type_and_impl_send_sync! {
-    type CType = ffi::SSL;
-    fn drop = crate::ex_data::ssl_free;
+/// The state of an SSL/TLS session.
+///
+/// `Ssl` objects are created from an [`SslContext`], which provides configuration defaults.
+/// These defaults can be overridden on a per-`Ssl` basis, however.
+///
+/// [`SslContext`]: struct.SslContext.html
+pub struct Ssl(connection::SslBuilder<connection::Unconfigured>);
 
-    /// The state of an SSL/TLS session.
-    ///
-    /// `Ssl` objects are created from an [`SslContext`], which provides configuration defaults.
-    /// These defaults can be overridden on a per-`Ssl` basis, however.
-    ///
-    /// [`SslContext`]: struct.SslContext.html
-    pub struct Ssl;
+/// A borrowed SSL connection.
+pub struct SslRef(Opaque);
+
+unsafe impl ForeignTypeRef for SslRef {
+    type CType = ffi::SSL;
 }
 
 static SSL_INDEXES: LazyLock<Mutex<HashMap<TypeId, c_int>>> =
@@ -2382,6 +2384,39 @@ api!(
 );
 mutable_api!(mut_receiver = SslRef, owner = Ssl,);
 
+unsafe impl Send for SslRef {}
+unsafe impl Sync for SslRef {}
+
+unsafe impl ForeignType for Ssl {
+    type CType = ffi::SSL;
+    type Ref = SslRef;
+
+    unsafe fn from_ptr(ptr: *mut ffi::SSL) -> Self {
+        Self(unsafe { connection::SslBuilder::from_ptr(ptr) })
+    }
+
+    fn as_ptr(&self) -> *mut ffi::SSL {
+        self.0.as_ptr()
+    }
+}
+
+impl Deref for Ssl {
+    type Target = SslRef;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Ssl {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+unsafe impl Send for Ssl {}
+unsafe impl Sync for Ssl {}
+
 impl fmt::Debug for Ssl {
     fn fmt(&self, fmt: &mut fmt::Formatter) -> fmt::Result {
         fmt::Debug::fmt(&**self, fmt)
@@ -2389,7 +2424,10 @@ impl fmt::Debug for Ssl {
 }
 
 impl SslRef {
-    fn initialize_ownership(&mut self, context: &SslContextRef) -> Result<(), ErrorStack> {
+    pub(crate) fn initialize_ownership(
+        &mut self,
+        context: &SslContextRef,
+    ) -> Result<(), ErrorStack> {
         let ownership = try_ensure_ownership_ex_data::<Self>(self.as_ptr())?;
         let context_callbacks = context.callbacks();
         unsafe {
@@ -2479,8 +2517,7 @@ impl SslRef {
         &mut self,
         bio: &crate::bio::Bio<T>,
     ) -> Option<crate::bio::Bio<()>> {
-        let ownership = ownership_ex_data::<Self>(self.as_ptr());
-        unsafe { (*ownership).state.bio.replace(bio.to_owned_erased()) }
+        self.ownership_mut().bio.replace(bio.to_owned_erased())
     }
 
     #[cfg(feature = "credential")]
@@ -2524,14 +2561,12 @@ impl Ssl {
     /// Creates a new [`Ssl`].
     #[corresponds(SSL_new)]
     pub fn new(ctx: &SslContextRef) -> Result<Ssl, ErrorStack> {
-        unsafe {
-            let ptr = cvt_p(ffi::SSL_new(ctx.as_ptr()))?;
-            let mut ssl = Ssl::from_ptr(ptr);
-            ssl.set_ex_data(*SESSION_CTX_INDEX, ctx.to_owned());
-            ssl.initialize_ownership(ctx)?;
+        connection::SslBuilder::new(ctx).map(Ssl)
+    }
 
-            Ok(ssl)
-        }
+    /// Installs `bio` as the read and write transport for this connection.
+    pub fn set_bio<T: BioMethod>(self, bio: Bio<T>) -> connection::SslBuilder<Bio<T>> {
+        self.0.set_bio(bio)
     }
 
     /// Initiates a client-side TLS handshake, returning a [`MidHandshakeSslStream`].
@@ -2643,10 +2678,6 @@ impl SslRef {
             .map(|ctx| &**ctx)
             .unwrap_or_else(|| self.ssl_context())
             .to_owned()
-    }
-
-    fn get_raw_rbio(&self) -> *mut ffi::BIO {
-        unsafe { ffi::SSL_get_rbio(self.as_ptr()) }
     }
 
     /// Sets the options used by the ongoing session, returning the old set.
@@ -3608,102 +3639,218 @@ impl SslRef {
     }
 }
 
+struct Io<S> {
+    stream: Option<S>,
+    error: Option<io::Error>,
+}
+
+impl<S> Io<S> {
+    fn new(stream: S) -> Self {
+        Self {
+            stream: Some(stream),
+            error: None,
+        }
+    }
+
+    fn get_ref(&self) -> &S {
+        self.stream
+            .as_ref()
+            .expect("BIO stream has already been taken")
+    }
+
+    fn get_mut(&mut self) -> &mut S {
+        self.stream
+            .as_mut()
+            .expect("BIO stream has already been taken")
+    }
+
+    fn take(&mut self) -> S {
+        self.stream
+            .take()
+            .expect("BIO stream has already been taken")
+    }
+}
+
+impl<S: Read + Write> BioMethod for Io<S> {
+    fn read(
+        &mut self,
+        bio: &mut BioRef<Self>,
+        buf: &mut BioReadBuf<'_>,
+    ) -> Result<(), BioMethodError> {
+        match self.get_mut().read(buf.initialize_unfilled()) {
+            Ok(read) => {
+                buf.advance(read);
+                Ok(())
+            }
+            Err(error) => {
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::NotConnected
+                ) {
+                    bio.set_retry_read();
+                }
+                self.error = Some(error);
+                Err(BioMethodError)
+            }
+        }
+    }
+
+    fn write(&mut self, bio: &mut BioRef<Self>, buf: &[u8]) -> Result<usize, BioMethodError> {
+        match self.get_mut().write(buf) {
+            Ok(written) => Ok(written),
+            Err(error) => {
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::NotConnected
+                ) {
+                    bio.set_retry_write();
+                }
+                self.error = Some(error);
+                Err(BioMethodError)
+            }
+        }
+    }
+
+    fn flush(&mut self, bio: &mut BioRef<Self>) -> Result<(), BioMethodError> {
+        match self.get_mut().flush() {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::NotConnected
+                ) {
+                    bio.set_retry_write();
+                }
+                self.error = Some(error);
+                Err(BioMethodError)
+            }
+        }
+    }
+}
+
+fn stream_error<S: Read + Write>(ssl: *mut ffi::SSL, mut error: Error) -> Error {
+    let bio = unsafe { ffi::SSL_get_rbio(ssl) };
+    if let Some(panic) = unsafe { bio::take_panic::<Io<S>>(bio) } {
+        resume_unwind(panic);
+    }
+
+    if error.cause.is_some() {
+        return error;
+    }
+
+    let io = unsafe { bio::data_mut::<Io<S>>(bio) };
+    error.cause = match error.code {
+        ErrorCode::SYSCALL | ErrorCode::WANT_READ | ErrorCode::WANT_WRITE => {
+            io.error.take().map(InnerError::Io)
+        }
+        _ => None,
+    };
+    error
+}
+
 /// An SSL stream midway through the handshake process.
-#[derive(Debug)]
 pub struct MidHandshakeSslStream<S> {
-    stream: SslStream<S>,
-    error: Error,
+    ssl: connection::SslHandshake<Bio<Io<S>>>,
+}
+
+impl<S: fmt::Debug> fmt::Debug for MidHandshakeSslStream<S> {
+    fn fmt(&self, fmt: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt.debug_struct("MidHandshakeSslStream")
+            .field("stream", self.get_ref())
+            .field("ssl", self.ssl())
+            .field("error", self.ssl.error())
+            .finish()
+    }
 }
 
 impl<S> MidHandshakeSslStream<S> {
+    fn io(&self) -> &Io<S> {
+        unsafe { bio::data_ref(ffi::SSL_get_rbio(self.ssl.as_ptr())) }
+    }
+
+    fn io_mut(&mut self) -> &mut Io<S> {
+        unsafe { bio::data_mut(ffi::SSL_get_rbio(self.ssl.as_ptr())) }
+    }
+
     /// Returns a shared reference to the inner stream.
     #[must_use]
     pub fn get_ref(&self) -> &S {
-        self.stream.get_ref()
+        self.io().get_ref()
     }
 
     /// Returns a mutable reference to the inner stream.
     pub fn get_mut(&mut self) -> &mut S {
-        self.stream.get_mut()
+        self.io_mut().get_mut()
     }
 
-    /// Returns a shared reference to the `Ssl` of the stream.
+    /// Returns a shared reference to the SSL state.
     #[must_use]
     pub fn ssl(&self) -> &SslRef {
-        self.stream.ssl()
+        &self.ssl
     }
 
-    /// Returns a mutable reference to the `Ssl` of the stream.
+    /// Returns mutable access to the SSL state.
     pub fn ssl_mut(&mut self) -> &mut SslRef {
-        self.stream.ssl_mut()
+        &mut self.ssl
     }
 
     /// Returns the underlying error which interrupted this handshake.
     #[must_use]
     pub fn error(&self) -> &Error {
-        &self.error
+        self.ssl.error()
     }
 
     /// Consumes `self`, returning its error.
     #[must_use]
     pub fn into_error(self) -> Error {
-        self.error
+        self.ssl.into_error()
     }
 
     /// Returns the source data stream.
     #[must_use]
-    pub fn into_source_stream(self) -> S {
-        self.stream.into_inner()
+    pub fn into_source_stream(mut self) -> S {
+        self.io_mut().take()
     }
 
-    /// Returns both the error and the source data stream, consuming `self`.
+    /// Returns both the error and source stream.
     #[must_use]
-    pub fn into_parts(self) -> (Error, S) {
-        (self.error, self.stream.into_inner())
+    pub fn into_parts(mut self) -> (Error, S) {
+        let stream = self.io_mut().take();
+        (self.ssl.into_error(), stream)
     }
+}
 
+impl<S: Read + Write> MidHandshakeSslStream<S> {
     /// Restarts the handshake process.
     #[corresponds(SSL_do_handshake)]
-    pub fn handshake(mut self) -> Result<SslStream<S>, HandshakeError<S>> {
-        let ret = unsafe { ffi::SSL_do_handshake(self.stream.ssl.as_ptr()) };
-        if ret > 0 {
-            Ok(self.stream)
-        } else {
-            self.error = self.stream.make_error(ret);
-            Err(if self.error.would_block() {
-                HandshakeError::WouldBlock(self)
-            } else {
-                HandshakeError::Failure(self)
-            })
+    pub fn handshake(self) -> Result<SslStream<S>, HandshakeError<S>> {
+        match self.ssl.handshake() {
+            Ok(ssl) => Ok(SslStream { ssl }),
+            Err(mut ssl) => {
+                let ptr = ssl.as_ptr();
+                ssl.map_error(|error| stream_error::<S>(ptr, error));
+                let would_block = ssl.would_block();
+                let stream = MidHandshakeSslStream { ssl };
+                Err(if would_block {
+                    HandshakeError::WouldBlock(stream)
+                } else {
+                    HandshakeError::Failure(stream)
+                })
+            }
         }
     }
 }
 
 /// A TLS session over a stream.
 pub struct SslStream<S> {
-    ssl: ManuallyDrop<Ssl>,
-    method: ManuallyDrop<BioMethod>,
-    _p: PhantomData<S>,
+    ssl: connection::EstablishedSsl<Bio<Io<S>>>,
 }
 
-impl<S> Drop for SslStream<S> {
-    fn drop(&mut self) {
-        // ssl holds a reference to method internally so it has to drop first
-        unsafe {
-            ManuallyDrop::drop(&mut self.ssl);
-            ManuallyDrop::drop(&mut self.method);
-        }
-    }
-}
-
-impl<S> fmt::Debug for SslStream<S>
-where
-    S: fmt::Debug,
-{
-    fn fmt(&self, fmt: &mut fmt::Formatter) -> fmt::Result {
+impl<S: fmt::Debug> fmt::Debug for SslStream<S> {
+    fn fmt(&self, fmt: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt.debug_struct("SslStream")
-            .field("stream", &self.get_ref())
-            .field("ssl", &self.ssl())
+            .field("stream", self.get_ref())
+            .field("ssl", self.ssl())
             .finish()
     }
 }
@@ -3715,17 +3862,9 @@ impl<S: Read + Write> SslStream<S> {
     /// with the peer. The `connect` and `accept` methods can be used to
     /// explicitly perform the handshake.
     pub fn new(ssl: Ssl, stream: S) -> Result<Self, ErrorStack> {
-        let (bio, method) = bio::new(stream)?;
-
-        unsafe {
-            ffi::SSL_set_bio(ssl.as_ptr(), bio, bio);
-        }
-
-        Ok(SslStream {
-            ssl: ManuallyDrop::new(ssl),
-            method: ManuallyDrop::new(method),
-            _p: PhantomData,
-        })
+        let builder = SslStreamBuilder::try_new(ssl, stream)?;
+        let ssl = unsafe { connection::EstablishedSsl::from_ptr(builder.inner.into_ptr()) };
+        Ok(Self { ssl })
     }
 
     /// Constructs an `SslStream` from a pointer to the underlying OpenSSL `SSL` struct.
@@ -3734,10 +3873,16 @@ impl<S: Read + Write> SslStream<S> {
     ///
     /// # Safety
     ///
-    /// The caller must ensure the pointer is valid.
+    /// The caller must ensure the pointer is valid and transfers ownership of it to this function.
+    /// The connection's read and write BIOs are replaced with a BIO wrapping `stream`.
     pub unsafe fn from_raw_parts(ssl: *mut ffi::SSL, stream: S) -> Self {
-        let ssl = unsafe { Ssl::from_ptr(ssl) };
-        Self::new(ssl, stream).unwrap()
+        let table = BioMethodTable::new().unwrap();
+        let bio = Bio::new(Io::new(stream), table).unwrap();
+        let builder = unsafe { connection::SslBuilder::<connection::Unconfigured>::from_ptr(ssl) }
+            .set_bio(bio);
+        Self {
+            ssl: unsafe { connection::EstablishedSsl::from_ptr(builder.into_ptr()) },
+        }
     }
 
     /// Like `read`, but takes a possibly-uninitialized slice.
@@ -3749,15 +3894,14 @@ impl<S: Read + Write> SslStream<S> {
     pub fn read_uninit(&mut self, buf: &mut [MaybeUninit<u8>]) -> io::Result<usize> {
         loop {
             match self.ssl_read_uninit(buf) {
-                Ok(n) => return Ok(n),
-                Err(ref e) if e.code() == ErrorCode::ZERO_RETURN => return Ok(0),
-                Err(ref e) if e.code() == ErrorCode::SYSCALL && e.io_error().is_none() => {
+                Ok(read) => return Ok(read),
+                Err(error) if error.code() == ErrorCode::ZERO_RETURN => return Ok(0),
+                Err(error) if error.code() == ErrorCode::SYSCALL && error.io_error().is_none() => {
                     return Ok(0);
                 }
-                Err(ref e) if e.code() == ErrorCode::WANT_READ && e.io_error().is_none() => {}
-                Err(e) => {
-                    return Err(e.into_io_error().unwrap_or_else(io::Error::other));
-                }
+                Err(error)
+                    if error.code() == ErrorCode::WANT_READ && error.io_error().is_none() => {}
+                Err(error) => return Err(error.into_io_error().unwrap_or_else(io::Error::other)),
             }
         }
     }
@@ -3768,12 +3912,9 @@ impl<S: Read + Write> SslStream<S> {
     /// OpenSSL is waiting on read or write readiness.
     #[corresponds(SSL_read)]
     pub fn ssl_read(&mut self, buf: &mut [u8]) -> Result<usize, Error> {
-        // SAFETY: `ssl_read_uninit` does not de-initialize the buffer.
-        unsafe {
-            self.ssl_read_uninit(slice::from_raw_parts_mut(
-                buf.as_mut_ptr().cast::<MaybeUninit<u8>>(),
-                buf.len(),
-            ))
+        match self.ssl.read(buf) {
+            Ok(read) => Ok(read),
+            Err(error) => Err(stream_error::<S>(self.ssl.as_ptr(), error)),
         }
     }
 
@@ -3784,16 +3925,9 @@ impl<S: Read + Write> SslStream<S> {
     /// No portion of `buf` will be de-initialized by this method. If the method returns `Ok(n)`,
     /// then the first `n` bytes of `buf` are guaranteed to be initialized.
     pub fn ssl_read_uninit(&mut self, buf: &mut [MaybeUninit<u8>]) -> Result<usize, Error> {
-        if buf.is_empty() {
-            return Ok(0);
-        }
-
-        let len = usize::min(c_int::MAX as usize, buf.len()) as c_int;
-        let ret = unsafe { ffi::SSL_read(self.ssl().as_ptr(), buf.as_mut_ptr().cast(), len) };
-        if ret > 0 {
-            Ok(ret as usize)
-        } else {
-            Err(self.make_error(ret))
+        match unsafe { self.ssl.read_uninit(buf) } {
+            Ok(read) => Ok(read),
+            Err(error) => Err(stream_error::<S>(self.ssl.as_ptr(), error)),
         }
     }
 
@@ -3803,16 +3937,9 @@ impl<S: Read + Write> SslStream<S> {
     /// OpenSSL is waiting on read or write readiness.
     #[corresponds(SSL_write)]
     pub fn ssl_write(&mut self, buf: &[u8]) -> Result<usize, Error> {
-        if buf.is_empty() {
-            return Ok(0);
-        }
-
-        let len = usize::min(c_int::MAX as usize, buf.len()) as c_int;
-        let ret = unsafe { ffi::SSL_write(self.ssl().as_ptr(), buf.as_ptr().cast(), len) };
-        if ret > 0 {
-            Ok(ret as usize)
-        } else {
-            Err(self.make_error(ret))
+        match self.ssl.write(buf) {
+            Ok(written) => Ok(written),
+            Err(error) => Err(stream_error::<S>(self.ssl.as_ptr(), error)),
         }
     }
 
@@ -3827,20 +3954,16 @@ impl<S: Read + Write> SslStream<S> {
     /// further communication in the future.
     #[corresponds(SSL_shutdown)]
     pub fn shutdown(&mut self) -> Result<ShutdownResult, Error> {
-        match unsafe { ffi::SSL_shutdown(self.ssl.as_ptr()) } {
-            0 => Ok(ShutdownResult::Sent),
-            1 => Ok(ShutdownResult::Received),
-            n => Err(self.make_error(n)),
+        match self.ssl.shutdown() {
+            Ok(result) => Ok(result),
+            Err(error) => Err(stream_error::<S>(self.ssl.as_ptr(), error)),
         }
     }
 
     /// Returns the session's shutdown state.
     #[corresponds(SSL_get_shutdown)]
     pub fn get_shutdown(&mut self) -> ShutdownState {
-        unsafe {
-            let bits = ffi::SSL_get_shutdown(self.ssl.as_ptr());
-            ShutdownState::from_bits_retain(bits)
-        }
+        self.ssl.get_shutdown()
     }
 
     /// Sets the session's shutdown state.
@@ -3849,7 +3972,7 @@ impl<S: Read + Write> SslStream<S> {
     /// shutdown was not completed.
     #[corresponds(SSL_set_shutdown)]
     pub fn set_shutdown(&mut self, state: ShutdownState) {
-        unsafe { ffi::SSL_set_shutdown(self.ssl.as_ptr(), state.bits()) }
+        self.ssl.set_shutdown(state);
     }
 
     /// Initiates a client-side TLS handshake.
@@ -3859,7 +3982,8 @@ impl<S: Read + Write> SslStream<S> {
         if ret > 0 {
             Ok(())
         } else {
-            Err(self.make_error(ret))
+            let error = connection::make_error(&self.ssl, ret);
+            Err(stream_error::<S>(self.ssl.as_ptr(), error))
         }
     }
 
@@ -3870,7 +3994,8 @@ impl<S: Read + Write> SslStream<S> {
         if ret > 0 {
             Ok(())
         } else {
-            Err(self.make_error(ret))
+            let error = connection::make_error(&self.ssl, ret);
+            Err(stream_error::<S>(self.ssl.as_ptr(), error))
         }
     }
 
@@ -3881,60 +4006,23 @@ impl<S: Read + Write> SslStream<S> {
         if ret > 0 {
             Ok(())
         } else {
-            Err(self.make_error(ret))
+            let error = connection::make_error(&self.ssl, ret);
+            Err(stream_error::<S>(self.ssl.as_ptr(), error))
         }
     }
 }
 
 impl<S> SslStream<S> {
-    fn make_error(&mut self, ret: c_int) -> Error {
-        self.check_panic();
-
-        let code = self.ssl.error_code(ret);
-
-        let cause = match code {
-            ErrorCode::SSL => Some(InnerError::Ssl(ErrorStack::get())),
-            ErrorCode::SYSCALL => {
-                let errs = ErrorStack::get();
-                if errs.errors().is_empty() {
-                    self.get_bio_error().map(InnerError::Io)
-                } else {
-                    Some(InnerError::Ssl(errs))
-                }
-            }
-            ErrorCode::ZERO_RETURN => None,
-            ErrorCode::WANT_READ | ErrorCode::WANT_WRITE => {
-                self.get_bio_error().map(InnerError::Io)
-            }
-            _ => None,
-        };
-
-        Error { code, cause }
-    }
-
-    fn check_panic(&mut self) {
-        if let Some(err) = unsafe { bio::take_panic::<S>(self.ssl.get_raw_rbio()) } {
-            resume_unwind(err)
-        }
-    }
-
-    fn get_bio_error(&mut self) -> Option<io::Error> {
-        unsafe { bio::take_error::<S>(self.ssl.get_raw_rbio()) }
-    }
-
     /// Converts the SslStream to the underlying data stream.
     #[must_use]
     pub fn into_inner(self) -> S {
-        unsafe { bio::take_stream::<S>(self.ssl.get_raw_rbio()) }
+        unsafe { bio::data_mut::<Io<S>>(ffi::SSL_get_rbio(self.ssl.as_ptr())) }.take()
     }
 
     /// Returns a shared reference to the underlying stream.
     #[must_use]
     pub fn get_ref(&self) -> &S {
-        unsafe {
-            let bio = self.ssl.get_raw_rbio();
-            bio::get_ref(bio)
-        }
+        unsafe { bio::data_ref::<Io<S>>(ffi::SSL_get_rbio(self.ssl.as_ptr())) }.get_ref()
     }
 
     /// Returns a mutable reference to the underlying stream.
@@ -3944,10 +4032,7 @@ impl<S> SslStream<S> {
     /// It is inadvisable to read from or write to the underlying stream as it
     /// will most likely corrupt the SSL session.
     pub fn get_mut(&mut self) -> &mut S {
-        unsafe {
-            let bio = self.ssl.get_raw_rbio();
-            bio::get_mut(bio)
-        }
+        unsafe { bio::data_mut::<Io<S>>(ffi::SSL_get_rbio(self.ssl.as_ptr())) }.get_mut()
     }
 
     /// Returns a shared reference to the `Ssl` object associated with this stream.
@@ -3964,7 +4049,6 @@ impl<S> SslStream<S> {
 
 impl<S: Read + Write> Read for SslStream<S> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        // SAFETY: `read_uninit` does not de-initialize the buffer
         unsafe {
             self.read_uninit(slice::from_raw_parts_mut(
                 buf.as_mut_ptr().cast::<MaybeUninit<u8>>(),
@@ -3978,11 +4062,10 @@ impl<S: Read + Write> Write for SslStream<S> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         loop {
             match self.ssl_write(buf) {
-                Ok(n) => return Ok(n),
-                Err(ref e) if e.code() == ErrorCode::WANT_READ && e.io_error().is_none() => {}
-                Err(e) => {
-                    return Err(e.into_io_error().unwrap_or_else(io::Error::other));
-                }
+                Ok(written) => return Ok(written),
+                Err(error)
+                    if error.code() == ErrorCode::WANT_READ && error.io_error().is_none() => {}
+                Err(error) => return Err(error.into_io_error().unwrap_or_else(io::Error::other)),
             }
         }
     }
@@ -3994,30 +4077,33 @@ impl<S: Read + Write> Write for SslStream<S> {
 
 /// A partially constructed `SslStream`, useful for unusual handshakes.
 pub struct SslStreamBuilder<S> {
-    inner: SslStream<S>,
+    inner: connection::SslBuilder<Bio<Io<S>>>,
 }
 
-impl<S> SslStreamBuilder<S>
-where
-    S: Read + Write,
-{
+impl<S: Read + Write> SslStreamBuilder<S> {
+    fn try_new(ssl: Ssl, stream: S) -> Result<Self, ErrorStack> {
+        let table = BioMethodTable::new()?;
+        let bio = Bio::new(Io::new(stream), table)?;
+        Ok(Self {
+            inner: ssl.set_bio(bio),
+        })
+    }
+
     /// Begin creating an `SslStream` atop `stream`
     pub fn new(ssl: Ssl, stream: S) -> Self {
-        Self {
-            inner: SslStream::new(ssl, stream).unwrap(),
-        }
+        Self::try_new(ssl, stream).unwrap()
     }
 
     /// Configure as an outgoing stream from a client.
     #[corresponds(SSL_set_connect_state)]
     pub fn set_connect_state(&mut self) {
-        unsafe { ffi::SSL_set_connect_state(self.inner.ssl.as_ptr()) }
+        self.inner.set_connect_state();
     }
 
     /// Configure as an incoming stream to a server.
     #[corresponds(SSL_set_accept_state)]
     pub fn set_accept_state(&mut self) {
-        unsafe { ffi::SSL_set_accept_state(self.inner.ssl.as_ptr()) }
+        self.inner.set_accept_state();
     }
 
     /// Initiates a client-side TLS handshake, returning a [`MidHandshakeSslStream`].
@@ -4028,16 +4114,8 @@ where
     #[must_use]
     pub fn setup_connect(mut self) -> MidHandshakeSslStream<S> {
         self.set_connect_state();
-
         MidHandshakeSslStream {
-            stream: self.inner,
-            error: Error {
-                code: ErrorCode::WANT_WRITE,
-                cause: Some(InnerError::Io(io::Error::new(
-                    io::ErrorKind::WouldBlock,
-                    "connect handshake has not started yet",
-                ))),
-            },
+            ssl: self.inner.build(),
         }
     }
 
@@ -4057,16 +4135,8 @@ where
     #[must_use]
     pub fn setup_accept(mut self) -> MidHandshakeSslStream<S> {
         self.set_accept_state();
-
         MidHandshakeSslStream {
-            stream: self.inner,
-            error: Error {
-                code: ErrorCode::WANT_READ,
-                cause: Some(InnerError::Io(io::Error::new(
-                    io::ErrorKind::WouldBlock,
-                    "accept handshake has not started yet",
-                ))),
-            },
+            ssl: self.inner.build(),
         }
     }
 
@@ -4083,17 +4153,20 @@ where
     /// This will fail if `set_accept_state` or `set_connect_state` was not called first.
     #[corresponds(SSL_do_handshake)]
     pub fn handshake(self) -> Result<SslStream<S>, HandshakeError<S>> {
-        let mut stream = self.inner;
-        let ret = unsafe { ffi::SSL_do_handshake(stream.ssl.as_ptr()) };
-        if ret > 0 {
-            Ok(stream)
-        } else {
-            let error = stream.make_error(ret);
-            Err(if error.would_block() {
-                HandshakeError::WouldBlock(MidHandshakeSslStream { stream, error })
-            } else {
-                HandshakeError::Failure(MidHandshakeSslStream { stream, error })
-            })
+        let ssl = self.inner.build();
+        match ssl.handshake() {
+            Ok(ssl) => Ok(SslStream { ssl }),
+            Err(mut ssl) => {
+                let ptr = ssl.as_ptr();
+                ssl.map_error(|error| stream_error::<S>(ptr, error));
+                let would_block = ssl.would_block();
+                let stream = MidHandshakeSslStream { ssl };
+                Err(if would_block {
+                    HandshakeError::WouldBlock(stream)
+                } else {
+                    HandshakeError::Failure(stream)
+                })
+            }
         }
     }
 }
@@ -4102,10 +4175,7 @@ impl<S> SslStreamBuilder<S> {
     /// Returns a shared reference to the underlying stream.
     #[must_use]
     pub fn get_ref(&self) -> &S {
-        unsafe {
-            let bio = self.inner.ssl.get_raw_rbio();
-            bio::get_ref(bio)
-        }
+        unsafe { bio::data_ref::<Io<S>>(ffi::SSL_get_rbio(self.inner.as_ptr())) }.get_ref()
     }
 
     /// Returns a mutable reference to the underlying stream.
@@ -4115,21 +4185,18 @@ impl<S> SslStreamBuilder<S> {
     /// It is inadvisable to read from or write to the underlying stream as it
     /// will most likely corrupt the SSL session.
     pub fn get_mut(&mut self) -> &mut S {
-        unsafe {
-            let bio = self.inner.ssl.get_raw_rbio();
-            bio::get_mut(bio)
-        }
+        unsafe { bio::data_mut::<Io<S>>(ffi::SSL_get_rbio(self.inner.as_ptr())) }.get_mut()
     }
 
     /// Returns a shared reference to the `Ssl` object associated with this builder.
     #[must_use]
     pub fn ssl(&self) -> &SslRef {
-        &self.inner.ssl
+        &self.inner
     }
 
     /// Returns a mutable reference to the `Ssl` object associated with this builder.
     pub fn ssl_mut(&mut self) -> &mut SslRef {
-        &mut self.inner.ssl
+        &mut self.inner
     }
 
     /// Set the DTLS MTU size.
@@ -4141,9 +4208,14 @@ impl<S> SslStreamBuilder<S> {
     /// This function panics if the given mtu size can't be represented in a positive `c_long` range
     #[deprecated(note = "Use SslRef::set_mtu instead", since = "0.10.30")]
     pub fn set_dtls_mtu_size(&mut self, mtu_size: usize) {
-        unsafe {
-            let bio = self.inner.ssl.get_raw_rbio();
-            bio::set_dtls_mtu_size::<S>(bio, mtu_size);
+        if mtu_size as u64 > c_long::MAX as u64 {
+            panic!("Given MTU size {mtu_size} can't be represented in a positive `c_long` range")
+        }
+        let Ok(mtu) = u32::try_from(mtu_size) else {
+            return;
+        };
+        if self.ssl_mut().set_mtu(mtu).is_ok() {
+            self.ssl_mut().set_options(SslOptions::NO_QUERY_MTU);
         }
     }
 }

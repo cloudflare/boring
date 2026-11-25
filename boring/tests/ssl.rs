@@ -186,6 +186,21 @@ fn state() {
     );
 }
 
+#[test]
+#[allow(deprecated)]
+fn deprecated_dtls_mtu_disables_bio_queries() {
+    let context = SslContext::builder(SslMethod::dtls()).unwrap().build();
+    let ssl = Ssl::new(&context).unwrap();
+    let mut stream = ssl::SslStreamBuilder::new(ssl, io::Cursor::new(Vec::new()));
+
+    stream.set_dtls_mtu_size(1500);
+
+    assert!(stream
+        .ssl_mut()
+        .set_options(SslOptions::empty())
+        .contains(SslOptions::NO_QUERY_MTU));
+}
+
 /// Tests that when both the client as well as the server use SRTP and their
 /// lists of supported protocols have an overlap -- with only ONE protocol
 /// being valid for both.
