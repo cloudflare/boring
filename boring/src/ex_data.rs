@@ -243,29 +243,48 @@ where
     unsafe { get_slot::<E, T>(parent.as_ptr(), index) }.map(|mut ptr| unsafe { ptr.as_mut() })
 }
 
-pub(crate) fn try_set<E, T>(
+pub(crate) fn try_store<E, T>(
     parent: &mut E::Ref,
     index: Index<E::Owner, T>,
-    data: T,
+    data: Option<T>,
 ) -> Result<Option<T>, ErrorStack>
 where
     E: ExDataMut,
 {
-    if let Some(old) = get_mut::<E, T>(parent, index) {
-        return Ok(Some(mem::replace(old, data)));
+    if data.is_none() {
+        let ownership_index = ownership_ex_index::<E>()?;
+        if index.as_raw() < ownership_index.as_raw() {
+            panic_borrowed_ex_data();
+        }
     }
 
     let ptr = parent.as_ptr();
-    let mut data = Box::new(data);
-    unsafe {
-        cvt(E::SET(
-            ptr,
-            index.as_raw(),
-            ptr::from_mut(data.as_mut()).cast(),
-        ))?;
+    match (unsafe { get_slot::<E, T>(ptr, index) }, data) {
+        (Some(mut old), Some(data)) => Ok(Some(unsafe { mem::replace(old.as_mut(), data) })),
+        (Some(old), None) => unsafe {
+            cvt(E::SET(ptr, index.as_raw(), ptr::null_mut()))?;
+            Ok(Some(*Box::from_raw(old.as_ptr())))
+        },
+        (None, Some(data)) => {
+            let mut data = Box::new(data);
+            unsafe {
+                cvt(E::SET(
+                    ptr,
+                    index.as_raw(),
+                    ptr::from_mut(data.as_mut()).cast(),
+                ))?;
+            }
+            mem::forget(data);
+            Ok(None)
+        }
+        (None, None) => Ok(None),
     }
-    mem::forget(data);
-    Ok(None)
+}
+
+#[cold]
+#[inline(never)]
+fn panic_borrowed_ex_data() -> ! {
+    panic!("cannot take ownership of borrowed extra data");
 }
 
 macro_rules! cached_api {
@@ -328,6 +347,7 @@ macro_rules! api {
             where
                 $data: 'static + Sync + Send,
             {
+                $crate::ex_data::ownership_ex_index::<Self>()?;
                 $crate::ex_data::new_raw_ex_index::<
                     Self,
                     $data,
@@ -393,6 +413,18 @@ macro_rules! mutable_api {
                     .expect("failed to replace extra data")
             }
 
+            /// Removes and returns the extra data at `index`.
+            pub fn remove_ex_data<T>(
+                &mut self,
+                index: $crate::ex_data::Index<$owner, T>,
+            ) -> Option<T> {
+                let parent = unsafe {
+                    <<Self as $crate::ex_data::ExData>::Ref as foreign_types::ForeignTypeRef>::from_ptr_mut(self.as_ptr())
+                };
+                $crate::ex_data::try_store::<Self, T>(parent, index, None)
+                    .expect("failed to remove extra data")
+            }
+
             /// Tries to set or overwrite the extra data at `index`.
             pub fn try_set_ex_data<T>(
                 &mut self,
@@ -402,7 +434,7 @@ macro_rules! mutable_api {
                 let parent = unsafe {
                     <<Self as $crate::ex_data::ExData>::Ref as foreign_types::ForeignTypeRef>::from_ptr_mut(self.as_ptr())
                 };
-                $crate::ex_data::try_set::<Self, T>(parent, index, data).map(drop)
+                $crate::ex_data::try_store::<Self, T>(parent, index, Some(data)).map(drop)
             }
 
             /// Tries to replace the extra data at `index`, returning the previous value.
@@ -414,7 +446,7 @@ macro_rules! mutable_api {
                 let parent = unsafe {
                     <<Self as $crate::ex_data::ExData>::Ref as foreign_types::ForeignTypeRef>::from_ptr_mut(self.as_ptr())
                 };
-                $crate::ex_data::try_set::<Self, T>(parent, index, data)
+                $crate::ex_data::try_store::<Self, T>(parent, index, Some(data))
             }
         }
     };

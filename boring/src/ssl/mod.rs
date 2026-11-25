@@ -2147,7 +2147,7 @@ impl SslContextRef {
     /// X.509 certificates with an object configured with this method.
     /// You most probably don't need it.
     pub unsafe fn assume_x509(&mut self) {
-        crate::ex_data::try_set::<Self, bool>(self, *X509_FLAG_INDEX, true)
+        crate::ex_data::try_store::<Self, bool>(self, *X509_FLAG_INDEX, Some(true))
             .expect("failed to set X.509 support flag");
     }
 
@@ -2281,13 +2281,14 @@ static SSL_OWNERSHIP_INDEX: LazyIndex<Ssl, SslOwnership> = LazyIndex::new();
 pub(crate) struct SslOwnership {
     pub(crate) callbacks: Option<Box<SslCallbacks>>,
     pub(crate) task_waker: Option<std::task::Waker>,
-    pub(crate) select_cert_future: async_callbacks::SelectCertFuture<()>,
-    pub(crate) select_cert_action_future: async_callbacks::SelectCertFuture<SelectCertAction>,
+    pub(crate) select_cert_future: Option<async_callbacks::SelectCertFuture<()>>,
+    pub(crate) select_cert_action_future:
+        Option<async_callbacks::SelectCertFuture<SelectCertAction>>,
     pub(crate) private_key_method_future:
-        mut_only::MutOnly<Option<async_callbacks::BoxPrivateKeyMethodFuture>>,
-    pub(crate) get_session_future: mut_only::MutOnly<Option<async_callbacks::BoxGetSessionFuture>>,
+        Option<mut_only::MutOnly<async_callbacks::BoxPrivateKeyMethodFuture>>,
+    pub(crate) get_session_future: Option<mut_only::MutOnly<async_callbacks::BoxGetSessionFuture>>,
     pub(crate) custom_verify_future:
-        mut_only::MutOnly<Option<async_callbacks::BoxCustomVerifyFuture>>,
+        Option<mut_only::MutOnly<async_callbacks::BoxCustomVerifyFuture>>,
 }
 
 #[derive(Default)]

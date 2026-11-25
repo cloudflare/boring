@@ -11,7 +11,7 @@ use crate::ssl::SslCredentialBuilder;
 use std::convert::identity;
 use std::future::Future;
 use std::pin::Pin;
-use std::task::{ready, Context, Poll, Waker};
+use std::task::{Context, Poll, Waker};
 
 /// The type of futures to pass to [`SslContextBuilder::set_async_select_certificate_callback`].
 pub type BoxSelectCertFuture = ExDataFuture<Result<BoxSelectCertFinish, AsyncSelectCertError>>;
@@ -55,7 +55,7 @@ pub type ExDataFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 type BoxSelectCertFinishFor<T> =
     Box<dyn FnOnce(ClientHello<'_>) -> Result<T, AsyncSelectCertError>>;
 pub(super) type SelectCertFuture<T> =
-    MutOnly<Option<ExDataFuture<Result<BoxSelectCertFinishFor<T>, AsyncSelectCertError>>>>;
+    MutOnly<ExDataFuture<Result<BoxSelectCertFinishFor<T>, AsyncSelectCertError>>>;
 
 impl SslContextBuilder {
     /// Sets a callback that is called before most [`ClientHello`] processing
@@ -347,7 +347,7 @@ impl PrivateKeyMethod for AsyncPrivateKeyMethodBridge {
 
 fn async_select_certificate_callback<T, F>(
     callback: F,
-    future: for<'a> fn(&'a mut SslOwnership) -> &'a mut SelectCertFuture<T>,
+    future: for<'a> fn(&'a mut SslOwnership) -> &'a mut Option<SelectCertFuture<T>>,
     into_action: fn(T) -> SelectCertAction,
 ) -> impl Fn(ClientHello<'_>) -> Result<SelectCertAction, SelectCertError> + Send + Sync + 'static
 where
@@ -421,7 +421,7 @@ fn with_private_key_method(
 /// created by `create_fut` returns `Poll::Ready(_)` on the first poll call.
 fn with_ownership_future<H, R, T, E>(
     ssl_handle: &mut H,
-    future: for<'a> fn(&'a mut SslOwnership) -> &'a mut MutOnly<Option<ExDataFuture<R>>>,
+    future: for<'a> fn(&'a mut SslOwnership) -> &'a mut Option<MutOnly<ExDataFuture<R>>>,
     get_ssl_mut: impl Fn(&mut H) -> &mut SslRef,
     create_fut: impl FnOnce(&mut H) -> Result<ExDataFuture<R>, E>,
     into_result: impl Fn(R) -> Result<T, E>,
@@ -436,20 +436,24 @@ fn with_ownership_future<H, R, T, E>(
 
     let mut ctx = Context::from_waker(&waker);
 
-    let data = future(ssl.ownership_mut()).get_mut();
-    if data.is_some() {
-        let fut_result = into_result(ready!(data.as_mut().unwrap().as_mut().poll(&mut ctx)));
+    let fut_result = match future(ssl.ownership_mut()).as_mut().map(MutOnly::get_mut) {
+        Some(future) => match future.as_mut().poll(&mut ctx) {
+            Poll::Ready(result) => Some(result),
+            Poll::Pending => return Poll::Pending,
+        },
+        None => None,
+    };
 
-        *data = None;
-
-        Poll::Ready(fut_result)
+    if let Some(fut_result) = fut_result {
+        let _ = future(get_ssl_mut(ssl_handle).ownership_mut()).take();
+        Poll::Ready(into_result(fut_result))
     } else {
         let mut fut = create_fut(ssl_handle)?;
 
         match fut.as_mut().poll(&mut ctx) {
             Poll::Ready(fut_result) => Poll::Ready(into_result(fut_result)),
             Poll::Pending => {
-                *future(get_ssl_mut(ssl_handle).ownership_mut()).get_mut() = Some(fut);
+                *future(get_ssl_mut(ssl_handle).ownership_mut()) = Some(MutOnly::new(fut));
 
                 Poll::Pending
             }
@@ -497,9 +501,9 @@ mod tests {
         };
 
         assert_eq!(poll(&mut ssl), Poll::Pending);
-        assert!(ssl.ownership_mut().custom_verify_future.get_mut().is_some());
+        assert!(ssl.ownership().custom_verify_future.is_some());
         assert_eq!(poll(&mut ssl), Poll::Ready(Ok(())));
-        assert!(ssl.ownership_mut().custom_verify_future.get_mut().is_none());
+        assert!(ssl.ownership().custom_verify_future.is_none());
         assert_eq!(creates.load(Ordering::SeqCst), 1);
     }
 

@@ -1,4 +1,3 @@
-#[derive(Default)]
 pub(crate) struct MutOnly<T>(T);
 
 impl<T> MutOnly<T> {
