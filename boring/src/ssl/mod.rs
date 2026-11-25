@@ -59,7 +59,7 @@
 //! ```
 use foreign_types::{ForeignType, ForeignTypeRef, Opaque};
 use openssl_macros::corresponds;
-use std::any::TypeId;
+use std::any::{Any, TypeId};
 use std::collections::HashMap;
 use std::convert::TryInto;
 use std::ffi::{c_char, c_int, c_long, c_uchar, c_uint, c_void};
@@ -123,6 +123,7 @@ pub use self::credential::{SslCredential, SslCredentialBuilder, SslCredentialRef
 pub use self::ech::{SslEchKeys, SslEchKeysRef};
 pub use self::error::{Error, ErrorCode, HandshakeError};
 pub use self::pkm::{PrivateKeyMethod, PrivateKeyMethodError};
+pub use self::quic::{EncryptionLevel, Quic, QuicMethod, QuicMethodError};
 pub use self::session::{
     GetSessionPendingError, SslSession, SslSessionCacheMode, SslSessionRef, TicketKeyCallbackResult,
 };
@@ -139,6 +140,7 @@ mod ech;
 mod error;
 mod mut_only;
 mod pkm;
+mod quic;
 mod session;
 
 bitflags! {
@@ -2320,6 +2322,7 @@ pub(crate) struct SslOwnership {
     pub(crate) credentials: Vec<SslCredential>,
     pub(crate) x509_store_contexts: Vec<*mut ExDataOwnership<()>>,
     pub(crate) bio: Option<crate::bio::Bio<()>>,
+    pub(crate) quic: Option<Box<dyn Any + Send + Sync>>,
 }
 
 // SAFETY: X509 store-context ownership pointers are only accessed while their
