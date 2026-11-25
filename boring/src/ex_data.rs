@@ -98,7 +98,7 @@ impl<T> Free for ExDataOwnership<T> {
     }
 }
 
-unsafe fn finish_free<T>(ownership: *mut ExDataOwnership<T>) {
+pub(crate) unsafe fn finish_free<T>(ownership: *mut ExDataOwnership<T>) {
     if !ownership.is_null() && unsafe { (*ownership).should_drop } {
         unsafe { drop(Box::from_raw(ownership)) };
     }
@@ -490,30 +490,21 @@ fn panic_borrowed_ex_data() -> ! {
 }
 
 macro_rules! cached_api {
-    (owner = Ssl, indexes = $indexes:ident,) => {
+    (owner = $owner:ty, indexes = $indexes:ident, visibility = $visibility:vis,) => {
         /// Returns the process-wide extra data index associated with `T`.
         ///
         /// The index is allocated lazily on first use and reused by subsequent calls for the same
         /// type. Callers must coordinate all uses of a given `T`, since they share one slot on every
         /// [`Ssl`].
         // FIXME should return a result?
-        pub fn cached_ex_index<T>() -> $crate::ex_data::Index<Ssl, T>
-        where
-            T: 'static + Sync + Send,
-        {
-            $crate::ex_data::cached_ex_index::<Ssl, T>(&$indexes)
-        }
-    };
-    (owner = $owner:ident, indexes = $indexes:ident,) => {
-        // FIXME should return a result?
-        pub(crate) fn cached_ex_index<T>() -> $crate::ex_data::Index<$owner, T>
+        $visibility fn cached_ex_index<T>() -> $crate::ex_data::Index<$owner, T>
         where
             T: 'static + Sync + Send,
         {
             $crate::ex_data::cached_ex_index::<$owner, T>(&$indexes)
         }
     };
-    (owner = $owner:ident,) => {};
+    (owner = $owner:ty,) => {};
 }
 
 pub(crate) use cached_api;
@@ -541,9 +532,9 @@ where
 macro_rules! api {
     (
         receiver = $receiver:ident $(<$receiver_data:ident>)?,
-        owner = $owner:ident,
+        owner = $owner:ty,
         data = $data:ident,
-        $(cached = $indexes:ident,) ?
+        $(cached = $cached_visibility:vis $indexes:ident,) ?
     ) => {
         impl $owner {
             /// Returns a new extra data index.
@@ -565,7 +556,7 @@ macro_rules! api {
 
             $crate::ex_data::cached_api!(
                 owner = $owner,
-                $(indexes = $indexes,)?
+                $(indexes = $indexes, visibility = $cached_visibility,)?
             );
         }
 
@@ -592,74 +583,74 @@ pub(crate) use api;
 macro_rules! mutable_api {
     (
         mut_receiver = $mut_receiver:ident $(<$mut_receiver_data:ident>)?,
-        owner = $owner:ident,
+        owner = $owner:ty,
     ) => {
         impl$(<$mut_receiver_data>)? $mut_receiver$(<$mut_receiver_data>)? {
             /// Returns a mutable reference to the extra data at `index`.
-            pub fn ex_data_mut<T>(
+            pub fn ex_data_mut<U>(
                 &mut self,
-                index: $crate::ex_data::Index<$owner, T>,
-            ) -> Option<&mut T> {
+                index: $crate::ex_data::Index<$owner, U>,
+            ) -> Option<&mut U> {
                 let parent = unsafe {
                     <<Self as $crate::ex_data::ExData>::Ref as foreign_types::ForeignTypeRef>::from_ptr_mut(self.as_ptr())
                 };
-                $crate::ex_data::get_mut::<Self, T>(parent, index)
+                $crate::ex_data::get_mut::<Self, U>(parent, index)
             }
 
             /// Sets or overwrites the extra data at `index`.
-            pub fn set_ex_data<T>(
+            pub fn set_ex_data<U>(
                 &mut self,
-                index: $crate::ex_data::Index<$owner, T>,
-                data: T,
+                index: $crate::ex_data::Index<$owner, U>,
+                data: U,
             ) {
                 self.try_set_ex_data(index, data)
                     .expect("failed to set extra data");
             }
 
             /// Replaces the extra data at `index`, returning the previous value.
-            pub fn replace_ex_data<T>(
+            pub fn replace_ex_data<U>(
                 &mut self,
-                index: $crate::ex_data::Index<$owner, T>,
-                data: T,
-            ) -> Option<T> {
+                index: $crate::ex_data::Index<$owner, U>,
+                data: U,
+            ) -> Option<U> {
                 self.try_replace_ex_data(index, data)
                     .expect("failed to replace extra data")
             }
 
             /// Removes and returns the extra data at `index`.
-            pub fn remove_ex_data<T>(
+            pub fn remove_ex_data<U>(
                 &mut self,
-                index: $crate::ex_data::Index<$owner, T>,
-            ) -> Option<T> {
+                index: $crate::ex_data::Index<$owner, U>,
+            ) -> Option<U> {
                 let parent = unsafe {
                     <<Self as $crate::ex_data::ExData>::Ref as foreign_types::ForeignTypeRef>::from_ptr_mut(self.as_ptr())
                 };
-                $crate::ex_data::try_store::<Self, T>(parent, index, None)
+                $crate::ex_data::try_store::<Self, U>(parent, index, None)
                     .expect("failed to remove extra data")
             }
 
             /// Tries to set or overwrite the extra data at `index`.
-            pub fn try_set_ex_data<T>(
+            pub fn try_set_ex_data<U>(
                 &mut self,
-                index: $crate::ex_data::Index<$owner, T>,
-                data: T,
+                index: $crate::ex_data::Index<$owner, U>,
+                data: U,
             ) -> Result<(), $crate::error::ErrorStack> {
                 let parent = unsafe {
                     <<Self as $crate::ex_data::ExData>::Ref as foreign_types::ForeignTypeRef>::from_ptr_mut(self.as_ptr())
                 };
-                $crate::ex_data::try_store::<Self, T>(parent, index, Some(data)).map(drop)
+                $crate::ex_data::try_store::<Self, U>(parent, index, Some(data)).map(drop)
             }
 
             /// Tries to replace the extra data at `index`, returning the previous value.
-            pub fn try_replace_ex_data<T>(
+            pub fn try_replace_ex_data<U>(
                 &mut self,
-                index: $crate::ex_data::Index<$owner, T>,
-                data: T,
-            ) -> Result<Option<T>, $crate::error::ErrorStack> {
+                index: $crate::ex_data::Index<$owner, U>,
+                data: U,
+            ) -> Result<Option<U>, $crate::error::ErrorStack> {
                 let parent = unsafe {
                     <<Self as $crate::ex_data::ExData>::Ref as foreign_types::ForeignTypeRef>::from_ptr_mut(self.as_ptr())
                 };
-                $crate::ex_data::try_store::<Self, T>(parent, index, Some(data))
+                $crate::ex_data::try_store::<Self, U>(parent, index, Some(data))
             }
         }
     };

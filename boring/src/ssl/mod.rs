@@ -2317,6 +2317,7 @@ pub(crate) struct SslOwnership {
     #[cfg(feature = "credential")]
     pub(crate) credentials: Vec<SslCredential>,
     pub(crate) x509_store_contexts: Vec<*mut ExDataOwnership<()>>,
+    pub(crate) bio: Option<crate::bio::Bio<()>>,
 }
 
 // SAFETY: X509 store-context ownership pointers are only accessed while their
@@ -2377,7 +2378,7 @@ api!(
     receiver = SslRef,
     owner = Ssl,
     data = T,
-    cached = SSL_INDEXES,
+    cached = pub SSL_INDEXES,
 );
 mutable_api!(mut_receiver = SslRef, owner = Ssl,);
 
@@ -2472,6 +2473,14 @@ impl SslRef {
                 .and_then(|callbacks| callbacks.psk_server.clone());
         }
         self.session_ctx().callbacks()?.psk_server.clone()
+    }
+
+    pub(crate) fn replace_bio<T>(
+        &mut self,
+        bio: &crate::bio::Bio<T>,
+    ) -> Option<crate::bio::Bio<()>> {
+        let ownership = ownership_ex_data::<Self>(self.as_ptr());
+        unsafe { (*ownership).state.bio.replace(bio.to_owned_erased()) }
     }
 
     #[cfg(feature = "credential")]
