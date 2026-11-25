@@ -1365,6 +1365,7 @@ fn psk_ciphers() {
     server.ctx().set_cipher_list(CIPHER).unwrap();
     server.ctx().set_psk_server_callback(|_, identity, psk| {
         assert_eq!(identity.unwrap_or(&[]), CLIENT_IDENT);
+        assert!(psk.iter().all(|byte| *byte == 0));
         psk[..PSK.len()].copy_from_slice(PSK);
         SERVER_CALLED.store(true, Ordering::SeqCst);
         Ok(PSK.len())
@@ -1379,6 +1380,7 @@ fn psk_ciphers() {
     client
         .ctx()
         .set_psk_client_callback(move |_, _, identity, psk| {
+            assert!(identity.iter().chain(psk.iter()).all(|byte| *byte == 0));
             identity[..CLIENT_IDENT.len()].copy_from_slice(CLIENT_IDENT);
             identity[CLIENT_IDENT.len()] = 0;
             psk[..PSK.len()].copy_from_slice(PSK);

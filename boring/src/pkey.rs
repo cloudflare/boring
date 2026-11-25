@@ -593,6 +593,7 @@ mod tests {
         let key = include_bytes!("../test/pkcs8.der");
         PKey::private_key_from_pkcs8_callback(key, |password| {
             password_queried = true;
+            assert!(password.iter().all(|byte| *byte == 0));
             password[..6].copy_from_slice(b"mypass");
             Ok(6)
         })

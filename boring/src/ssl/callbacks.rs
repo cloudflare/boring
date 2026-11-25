@@ -10,6 +10,7 @@ use super::{
 use crate::cbb::{Cbb, CbbHandle, CbbPoison};
 use crate::error::ErrorStack;
 use crate::ffi;
+use crate::util;
 use crate::x509::{X509StoreContext, X509StoreContextRef};
 use foreign_types::ForeignType;
 use foreign_types::ForeignTypeRef;
@@ -155,9 +156,10 @@ where
 
     // Give the callback mutable slices into which it can write the identity and psk.
     // SAFETY: BoringSSL passes its fixed-size, non-null PSK stack buffers.
-    let identity_sl =
-        unsafe { slice::from_raw_parts_mut(identity.cast::<u8>(), max_identity_len as usize) };
-    let psk_sl = unsafe { slice::from_raw_parts_mut(psk, max_psk_len as usize) };
+    let identity_sl = unsafe {
+        util::zeroed_slice_from_raw_parts_mut(identity.cast::<u8>(), max_identity_len as usize)
+    };
+    let psk_sl = unsafe { util::zeroed_slice_from_raw_parts_mut(psk, max_psk_len as usize) };
     let psk_cap = psk_sl.len();
 
     let session_ctx = ssl.session_ctx();
@@ -199,7 +201,7 @@ where
 
     // Give the callback mutable slices into which it can write the psk.
     // SAFETY: BoringSSL passes its fixed-size, non-null PSK stack buffer.
-    let psk_sl = unsafe { slice::from_raw_parts_mut(psk, max_psk_len as usize) };
+    let psk_sl = unsafe { util::zeroed_slice_from_raw_parts_mut(psk, max_psk_len as usize) };
     let psk_cap = psk_sl.len();
 
     let session_ctx = ssl.session_ctx();
