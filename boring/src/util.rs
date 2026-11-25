@@ -4,6 +4,7 @@ use std::any::Any;
 use std::fmt;
 use std::os::raw::{c_char, c_int, c_void};
 use std::panic::{self, AssertUnwindSafe};
+use std::ptr;
 use std::slice;
 use std::sync::{Mutex, OnceLock};
 
@@ -102,7 +103,7 @@ where
 
         let result = panic::catch_unwind(AssertUnwindSafe(|| {
             // SAFETY: BoringSSL passes its non-null `PEM_BUFSIZE` stack buffer.
-            let pass_slice = slice::from_raw_parts_mut(buf.cast::<u8>(), size as usize);
+            let pass_slice = zeroed_slice_from_raw_parts_mut(buf.cast::<u8>(), size as usize);
             callback.cb.take().unwrap()(pass_slice)
         }));
 
@@ -118,6 +119,21 @@ where
                 0
             }
         }
+    }
+}
+
+/// Zeroes an initialized-by-the-callback output buffer before exposing it to safe Rust.
+///
+/// # Safety
+///
+/// `data` must be non-null and valid for writes of `len` bytes.
+pub(crate) unsafe fn zeroed_slice_from_raw_parts_mut<'a>(
+    data: *mut u8,
+    len: usize,
+) -> &'a mut [u8] {
+    unsafe {
+        ptr::write_bytes(data, 0, len);
+        slice::from_raw_parts_mut(data, len)
     }
 }
 
