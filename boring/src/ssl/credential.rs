@@ -3,10 +3,7 @@ use crate::cvt_p;
 use crate::error::ErrorStack;
 use crate::ex_data::Index;
 use crate::pkey::{PKeyRef, Private};
-use crate::ssl::callbacks;
-use crate::ssl::{PrivateKeyMethod, SslRef};
-use crate::{cvt_0i, cvt_n};
-use crate::{ffi, free_data_box};
+use crate::{cvt_0i, cvt_n, ffi, free_data_box};
 use foreign_types::{ForeignType, ForeignTypeRef};
 use openssl_macros::corresponds;
 use std::any::TypeId;
@@ -132,6 +129,10 @@ impl SslCredentialRef {
 pub struct SslCredentialBuilder(SslCredential);
 
 impl SslCredentialBuilder {
+    pub(crate) fn as_ptr(&self) -> *mut ffi::SSL_CREDENTIAL {
+        self.0.as_ptr()
+    }
+
     /// Sets or overwrites the extra data at the specified index.
     ///
     /// This can be used to provide data to callbacks registered with the context. Use the
@@ -150,48 +151,6 @@ impl SslCredentialBuilder {
             cvt_0i(ffi::SSL_CREDENTIAL_set1_private_key(
                 self.0.as_ptr(),
                 private_key.as_ptr(),
-            ))
-            .map(|_| ())
-        }
-    }
-
-    /// Configures a custom private key method on the credential.
-    ///
-    /// See [`PrivateKeyMethod`] for more details.
-    #[corresponds(SSL_CREDENTIAL_set_private_key_method)]
-    pub fn set_private_key_method<M>(&mut self, method: M) -> Result<(), ErrorStack>
-    where
-        M: PrivateKeyMethod,
-    {
-        struct CredentialPrivateKeyMethodSource;
-
-        impl callbacks::PrivateKeyMethodSource for CredentialPrivateKeyMethodSource {
-            type Owner = SslCredential;
-
-            fn get_owner(ssl: &SslRef) -> Option<Self::Owner> {
-                Some(ssl.selected_credential()?.to_owned())
-            }
-
-            fn get_callback<M>(owner: &Self::Owner) -> Option<&M>
-            where
-                M: PrivateKeyMethod,
-            {
-                owner.ex_data(SslCredential::cached_ex_index::<M>())
-            }
-        }
-
-        let table: &'static _ = &ffi::SSL_PRIVATE_KEY_METHOD {
-            sign: Some(callbacks::raw_sign::<M, CredentialPrivateKeyMethodSource>),
-            decrypt: Some(callbacks::raw_decrypt::<M, CredentialPrivateKeyMethodSource>),
-            complete: Some(callbacks::raw_complete::<M, CredentialPrivateKeyMethodSource>),
-        };
-
-        unsafe {
-            self.replace_ex_data(SslCredential::cached_ex_index::<M>(), method);
-
-            cvt_0i(ffi::SSL_CREDENTIAL_set_private_key_method(
-                self.0.as_ptr(),
-                table,
             ))
             .map(|_| ())
         }
