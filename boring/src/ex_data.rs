@@ -379,13 +379,8 @@ macro_rules! mutable_api {
                 index: $crate::ex_data::Index<$owner, T>,
                 data: T,
             ) {
-                let parent = unsafe {
-                    <<Self as $crate::ex_data::ExData>::Ref as foreign_types::ForeignTypeRef>::from_ptr_mut(self.as_ptr())
-                };
-                drop(
-                    $crate::ex_data::try_set::<Self, T>(parent, index, data)
-                    .expect("failed to set extra data"),
-                );
+                self.try_set_ex_data(index, data)
+                    .expect("failed to set extra data");
             }
 
             /// Replaces the extra data at `index`, returning the previous value.
@@ -394,11 +389,32 @@ macro_rules! mutable_api {
                 index: $crate::ex_data::Index<$owner, T>,
                 data: T,
             ) -> Option<T> {
+                self.try_replace_ex_data(index, data)
+                    .expect("failed to replace extra data")
+            }
+
+            /// Tries to set or overwrite the extra data at `index`.
+            pub fn try_set_ex_data<T>(
+                &mut self,
+                index: $crate::ex_data::Index<$owner, T>,
+                data: T,
+            ) -> Result<(), $crate::error::ErrorStack> {
+                let parent = unsafe {
+                    <<Self as $crate::ex_data::ExData>::Ref as foreign_types::ForeignTypeRef>::from_ptr_mut(self.as_ptr())
+                };
+                $crate::ex_data::try_set::<Self, T>(parent, index, data).map(drop)
+            }
+
+            /// Tries to replace the extra data at `index`, returning the previous value.
+            pub fn try_replace_ex_data<T>(
+                &mut self,
+                index: $crate::ex_data::Index<$owner, T>,
+                data: T,
+            ) -> Result<Option<T>, $crate::error::ErrorStack> {
                 let parent = unsafe {
                     <<Self as $crate::ex_data::ExData>::Ref as foreign_types::ForeignTypeRef>::from_ptr_mut(self.as_ptr())
                 };
                 $crate::ex_data::try_set::<Self, T>(parent, index, data)
-                    .expect("failed to replace extra data")
             }
         }
     };

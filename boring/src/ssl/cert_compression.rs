@@ -124,8 +124,7 @@ impl SslContextBuilder {
         if !success {
             return Err(ErrorStack::get());
         }
-        self.try_ownership_mut()
-            .expect("failed to initialize SSL context ownership state")
+        self.try_ownership_mut()?
             .insert_certificate_compressor(compressor);
         Ok(())
     }

@@ -1631,8 +1631,8 @@ impl SslContextBuilder {
     where
         F: Fn(&mut SslRef) -> Result<bool, ErrorStack> + 'static + Sync + Send,
     {
+        self.try_callbacks_mut()?.status = Some(Box::new(callback));
         unsafe {
-            self.callbacks_mut().status = Some(Box::new(callback));
             cvt(ffi::SSL_CTX_set_tlsext_status_cb(
                 self.as_ptr(),
                 Some(raw_tlsext_status),
@@ -2018,11 +2018,16 @@ impl SslContextBuilder {
         Ok(unsafe { &mut *ownership })
     }
 
-    pub(crate) fn callbacks_mut(&mut self) -> &mut SslContextCallbacks {
-        self.try_ownership_mut()
-            .expect("failed to initialize SSL context callback state")
+    pub(crate) fn try_callbacks_mut(&mut self) -> Result<&mut SslContextCallbacks, ErrorStack> {
+        Ok(self
+            .try_ownership_mut()?
             .callbacks
-            .get_or_insert_with(|| Box::new(SslContextCallbacks::default()))
+            .get_or_insert_with(|| Box::new(SslContextCallbacks::default())))
+    }
+
+    pub(crate) fn callbacks_mut(&mut self) -> &mut SslContextCallbacks {
+        self.try_callbacks_mut()
+            .expect("failed to initialize SSL context callback state")
     }
 
     fn set_has_shared_cert_store(&mut self, value: bool) {
