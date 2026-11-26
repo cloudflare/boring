@@ -9,5 +9,12 @@
 
 - Check BoringSSL source to determine which context owns each callback after
   context swaps.
-- Callbacks copied into an SSL use its session context.
+- Callbacks copied into an SSL use SSL-owned callback state.
+- Session callbacks use the retained initial context.
 - Context-selected callbacks use and retain the selected context.
+- Keep session-context tracking in `boring/src/ssl/mod.rs`; initialize it for
+  Rust-created SSL objects and preserve the initial context before swapping a
+  raw SSL object's context.
+- Raw callbacks must use the appropriate ownership helper instead of extending
+  ex-data reference lifetimes with pointer casts.
+- Keep per-SSL asynchronous callback state directly in `SslOwnership`.
