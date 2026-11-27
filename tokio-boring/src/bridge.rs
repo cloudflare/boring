@@ -8,6 +8,7 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 pub(crate) struct AsyncStreamBridge<S> {
     pub(crate) stream: S,
     waker: Option<Waker>,
+    pub(crate) tls_shutdown_complete: bool,
 }
 
 impl<S> AsyncStreamBridge<S> {
@@ -18,6 +19,7 @@ impl<S> AsyncStreamBridge<S> {
         Self {
             stream,
             waker: None,
+            tls_shutdown_complete: false,
         }
     }
 
