@@ -65,6 +65,7 @@ fips-precompiled = ["fips"]
 [dependencies]
 bitflags = { workspace = true }
 foreign-types = { workspace = true }
+intrusive-collections = { workspace = true }
 openssl-macros = { workspace = true }
 libc = { workspace = true }
 boring-sys = { workspace = true }

@@ -81,7 +81,8 @@ use crate::ec::EcKeyRef;
 use crate::error::ErrorStack;
 use crate::ex_data::{
     api, ex_data_indexes, has_ownership_ex_data, mutable_api, ownership_ex_data,
-    try_ensure_ownership_ex_data, ExData, ExDataMut, GetExData, Index, LazyIndex, SetExData,
+    try_ensure_ownership_ex_data, ExData, ExDataMut, ExDataOwnership, GetExData, Index, LazyIndex,
+    SetExData,
 };
 use crate::ffi;
 use crate::hmac::HmacCtxRef;
@@ -115,6 +116,8 @@ pub use self::cipher::{CipherBits, SslCipher, SslCipherRef};
 pub use self::connector::{
     ConnectConfiguration, SslAcceptor, SslAcceptorBuilder, SslConnector, SslConnectorBuilder,
 };
+#[cfg(feature = "credential")]
+pub(crate) use self::credential::SslCredentialOwnership;
 #[cfg(feature = "credential")]
 pub use self::credential::{SslCredential, SslCredentialBuilder, SslCredentialRef};
 pub use self::ech::{SslEchKeys, SslEchKeysRef};
@@ -1800,13 +1803,21 @@ impl SslContextBuilder {
     #[corresponds(SSL_CTX_add1_credential)]
     #[cfg(feature = "credential")]
     pub fn add_credential(&mut self, credential: &SslCredentialRef) -> Result<(), ErrorStack> {
-        unsafe {
+        let retain = credential.has_ex_data_ownership();
+        if retain {
+            self.ensure_credential_ownership()?;
+        }
+        let result = unsafe {
             cvt_0i(ffi::SSL_CTX_add1_credential(
                 self.as_ptr(),
                 credential.as_ptr(),
             ))
             .map(|_| ())
+        };
+        if result.is_ok() && retain {
+            self.retain_credential(credential);
         }
+        result
     }
 
     /// Sets the list of server certificate types that clients attached to this context
@@ -1836,7 +1847,7 @@ impl SslContextBuilder {
 
 foreign_type_and_impl_send_sync! {
     type CType = ffi::SSL_CTX;
-    fn drop = ffi::SSL_CTX_free;
+    fn drop = crate::ex_data::ssl_context_free;
 
     /// A context object for TLS streams.
     ///
@@ -1845,7 +1856,8 @@ foreign_type_and_impl_send_sync! {
     pub struct SslContext;
 }
 
-static SSL_CONTEXT_OWNERSHIP_INDEX: LazyIndex<SslContext, SslContextOwnership> = LazyIndex::new();
+static SSL_CONTEXT_OWNERSHIP_INDEX: LazyIndex<SslContext, ExDataOwnership<SslContextOwnership>> =
+    LazyIndex::new();
 
 ex_data_indexes! {
     static X509_FLAG_INDEX: SslContext => bool,
@@ -1859,6 +1871,8 @@ pub(crate) struct SslContextOwnership {
     pub(crate) private_key_method: Option<Box<dyn PrivateKeyMethod>>,
     certificate_compressors:
         Option<Box<[Option<Box<dyn cert_compression::DynCertificateCompressor>>; 2]>>,
+    #[cfg(feature = "credential")]
+    pub(crate) credentials: Vec<SslCredential>,
 }
 
 #[derive(Default)]
@@ -1958,7 +1972,7 @@ unsafe impl ExData for SslContext {
             GetExData<Self::Ref>,
         >(ffi::SSL_CTX_get_ex_data)
     };
-    const OWNERSHIP_INDEX: &'static LazyIndex<Self::Owner, Self::Ownership> =
+    const OWNERSHIP_INDEX: &'static LazyIndex<Self::Owner, ExDataOwnership<Self::Ownership>> =
         &SSL_CONTEXT_OWNERSHIP_INDEX;
 }
 
@@ -1969,7 +1983,7 @@ unsafe impl ExData for SslContextRef {
 
     const NEW_INDEX: crate::ex_data::NewExDataIndex = <SslContext as ExData>::NEW_INDEX;
     const GET: GetExData<Self::Ref> = <SslContext as ExData>::GET;
-    const OWNERSHIP_INDEX: &'static LazyIndex<Self::Owner, Self::Ownership> =
+    const OWNERSHIP_INDEX: &'static LazyIndex<Self::Owner, ExDataOwnership<Self::Ownership>> =
         <SslContext as ExData>::OWNERSHIP_INDEX;
 }
 
@@ -1984,7 +1998,7 @@ unsafe impl ExData for SslContextBuilder {
 
     const NEW_INDEX: crate::ex_data::NewExDataIndex = <SslContext as ExData>::NEW_INDEX;
     const GET: GetExData<Self::Ref> = <SslContext as ExData>::GET;
-    const OWNERSHIP_INDEX: &'static LazyIndex<Self::Owner, Self::Ownership> =
+    const OWNERSHIP_INDEX: &'static LazyIndex<Self::Owner, ExDataOwnership<Self::Ownership>> =
         <SslContext as ExData>::OWNERSHIP_INDEX;
 }
 
@@ -2015,7 +2029,18 @@ impl ToOwned for SslContextRef {
 impl SslContextBuilder {
     fn try_ownership_mut(&mut self) -> Result<&mut SslContextOwnership, ErrorStack> {
         let ownership = try_ensure_ownership_ex_data::<Self>(self.as_ptr())?;
-        Ok(unsafe { &mut *ownership })
+        Ok(unsafe { &mut (*ownership).state })
+    }
+
+    #[cfg(feature = "credential")]
+    pub(crate) fn ensure_credential_ownership(&mut self) -> Result<(), ErrorStack> {
+        try_ensure_ownership_ex_data::<Self>(self.as_ptr()).map(|_| ())
+    }
+
+    #[cfg(feature = "credential")]
+    pub(crate) fn retain_credential(&mut self, credential: &SslCredentialRef) {
+        let ownership = ownership_ex_data::<Self>(self.as_ptr());
+        unsafe { (*ownership).state.credentials.push(credential.to_owned()) };
     }
 
     pub(crate) fn try_callbacks_mut(&mut self) -> Result<&mut SslContextCallbacks, ErrorStack> {
@@ -2043,7 +2068,7 @@ impl SslContextRef {
             return None;
         }
         let ownership = ownership_ex_data::<Self>(self.as_ptr());
-        Some(unsafe { &*ownership })
+        Some(unsafe { &(*ownership).state })
     }
 
     pub(crate) fn callbacks(&self) -> Option<&SslContextCallbacks> {
@@ -2260,7 +2285,7 @@ impl ClientHello<'_> {
 
 foreign_type_and_impl_send_sync! {
     type CType = ffi::SSL;
-    fn drop = ffi::SSL_free;
+    fn drop = crate::ex_data::ssl_free;
 
     /// The state of an SSL/TLS session.
     ///
@@ -2275,7 +2300,7 @@ static SSL_INDEXES: LazyLock<Mutex<HashMap<TypeId, c_int>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static SESSION_CTX_INDEX: LazyLock<Index<Ssl, SslContext>> =
     LazyLock::new(|| Ssl::new_ex_index().unwrap());
-static SSL_OWNERSHIP_INDEX: LazyIndex<Ssl, SslOwnership> = LazyIndex::new();
+static SSL_OWNERSHIP_INDEX: LazyIndex<Ssl, ExDataOwnership<SslOwnership>> = LazyIndex::new();
 
 #[derive(Default)]
 pub(crate) struct SslOwnership {
@@ -2289,6 +2314,23 @@ pub(crate) struct SslOwnership {
     pub(crate) get_session_future: Option<mut_only::MutOnly<async_callbacks::BoxGetSessionFuture>>,
     pub(crate) custom_verify_future:
         Option<mut_only::MutOnly<async_callbacks::BoxCustomVerifyFuture>>,
+    #[cfg(feature = "credential")]
+    pub(crate) credentials: Vec<SslCredential>,
+    pub(crate) x509_store_contexts: Vec<*mut ExDataOwnership<()>>,
+}
+
+// SAFETY: X509 store-context ownership pointers are only accessed while their
+// associated SSL is exclusively borrowed.
+unsafe impl Send for SslOwnership {}
+unsafe impl Sync for SslOwnership {}
+
+impl Drop for SslOwnership {
+    fn drop(&mut self) {
+        for context in self.x509_store_contexts.drain(..) {
+            debug_assert!(unsafe { (*context).should_drop });
+            unsafe { drop(Box::from_raw(context)) };
+        }
+    }
 }
 
 #[derive(Default)]
@@ -2312,7 +2354,8 @@ unsafe impl ExData for Ssl {
             GetExData<Self::Ref>,
         >(ffi::SSL_get_ex_data)
     };
-    const OWNERSHIP_INDEX: &'static LazyIndex<Self::Owner, Self::Ownership> = &SSL_OWNERSHIP_INDEX;
+    const OWNERSHIP_INDEX: &'static LazyIndex<Self::Owner, ExDataOwnership<Self::Ownership>> =
+        &SSL_OWNERSHIP_INDEX;
 }
 
 unsafe impl ExData for SslRef {
@@ -2322,7 +2365,7 @@ unsafe impl ExData for SslRef {
 
     const NEW_INDEX: crate::ex_data::NewExDataIndex = <Ssl as ExData>::NEW_INDEX;
     const GET: GetExData<Self::Ref> = <Ssl as ExData>::GET;
-    const OWNERSHIP_INDEX: &'static LazyIndex<Self::Owner, Self::Ownership> =
+    const OWNERSHIP_INDEX: &'static LazyIndex<Self::Owner, ExDataOwnership<Self::Ownership>> =
         <Ssl as ExData>::OWNERSHIP_INDEX;
 }
 
@@ -2349,7 +2392,7 @@ impl SslRef {
         let ownership = try_ensure_ownership_ex_data::<Self>(self.as_ptr())?;
         let context_callbacks = context.callbacks();
         unsafe {
-            (*ownership).callbacks.get_or_insert_with(|| {
+            (*ownership).state.callbacks.get_or_insert_with(|| {
                 Box::new(SslCallbacks {
                     verify: context_callbacks.and_then(|callbacks| callbacks.verify.clone()),
                     custom_verify: context_callbacks
@@ -2367,7 +2410,7 @@ impl SslRef {
     fn try_ownership(&self) -> Option<&SslOwnership> {
         has_ownership_ex_data::<Self>(self.as_ptr()).then(|| {
             let ownership = ownership_ex_data::<Self>(self.as_ptr());
-            unsafe { &*ownership }
+            unsafe { &(*ownership).state }
         })
     }
 
@@ -2382,7 +2425,7 @@ impl SslRef {
                 .expect("failed to initialize SSL ownership state");
         }
         let ownership = ownership_ex_data::<Self>(self.as_ptr());
-        unsafe { &mut *ownership }
+        unsafe { &mut (*ownership).state }
     }
 
     pub(crate) fn callbacks_mut(&mut self) -> &mut SslCallbacks {
@@ -2429,6 +2472,31 @@ impl SslRef {
                 .and_then(|callbacks| callbacks.psk_server.clone());
         }
         self.session_ctx().callbacks()?.psk_server.clone()
+    }
+
+    #[cfg(feature = "credential")]
+    pub(crate) fn ensure_credential_ownership(&mut self) -> Result<(), ErrorStack> {
+        try_ensure_ownership_ex_data::<Self>(self.as_ptr()).map(|_| ())
+    }
+
+    #[cfg(feature = "credential")]
+    pub(crate) fn retain_credential(&mut self, credential: &SslCredentialRef) {
+        let ownership = ownership_ex_data::<Self>(self.as_ptr());
+        unsafe { (*ownership).state.credentials.push(credential.to_owned()) };
+    }
+
+    #[cfg(feature = "credential")]
+    pub(crate) fn retain_selected_credential(&mut self) {
+        let ownership = ownership_ex_data::<Self>(self.as_ptr());
+        let credentials = unsafe { &mut (*ownership).state.credentials };
+        if credentials.is_empty() {
+            if let Some(credential) = self
+                .selected_credential()
+                .filter(|credential| credential.has_ex_data_ownership())
+            {
+                credentials.push(credential.to_owned());
+            }
+        }
     }
 
     pub(crate) fn with_session_callbacks<R>(
@@ -3146,25 +3214,29 @@ impl SslRef {
             "X.509 certificate support in old and new contexts doesn't match",
         );
 
+        let old_context = self.ssl_context().to_owned();
+        let changed = old_context.as_ptr() != ctx.as_ptr();
         let session_ctx = if self.ex_data(*SESSION_CTX_INDEX).is_none() {
-            Some(self.ssl_context().to_owned())
+            Some(old_context.clone())
         } else {
             None
         };
         if self.try_ownership().is_none() {
-            let initial_ctx = self.ssl_context().to_owned();
-            self.initialize_ownership(&initial_ctx)?;
+            self.initialize_ownership(&old_context)?;
         }
 
-        unsafe {
-            cvt_p(ffi::SSL_set_SSL_CTX(self.as_ptr(), ctx.as_ptr()))?;
+        let result =
+            unsafe { cvt_p(ffi::SSL_set_SSL_CTX(self.as_ptr(), ctx.as_ptr())).map(|_| ()) };
+        if result.is_ok() {
+            if let Some(session_ctx) = session_ctx {
+                self.set_ex_data(*SESSION_CTX_INDEX, session_ctx);
+            }
+            if changed {
+                #[cfg(feature = "credential")]
+                self.retain_selected_credential();
+            }
         }
-
-        if let Some(session_ctx) = session_ctx {
-            self.set_ex_data(*SESSION_CTX_INDEX, session_ctx);
-        }
-
-        Ok(())
+        result
     }
 
     /// Returns the context corresponding to the current connection.
@@ -3422,7 +3494,17 @@ impl SslRef {
     #[corresponds(SSL_add1_credential)]
     #[cfg(feature = "credential")]
     pub fn add_credential(&mut self, credential: &SslCredentialRef) -> Result<(), ErrorStack> {
-        unsafe { cvt_0i(ffi::SSL_add1_credential(self.as_ptr(), credential.as_ptr())).map(|_| ()) }
+        let retain = credential.has_ex_data_ownership();
+        if retain {
+            self.ensure_credential_ownership()?;
+        }
+        let result = unsafe {
+            cvt_0i(ffi::SSL_add1_credential(self.as_ptr(), credential.as_ptr())).map(|_| ())
+        };
+        if result.is_ok() && retain {
+            self.retain_credential(credential);
+        }
+        result
     }
 
     /// Returns the public key sent by the other peer, `None` if there is no ongoing handshake.

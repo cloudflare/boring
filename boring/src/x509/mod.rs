@@ -30,13 +30,14 @@ use crate::bio::{MemBio, MemBioSlice};
 use crate::conf::ConfRef;
 use crate::error::ErrorStack;
 use crate::ex_data::{
-    api, ex_data_indexes, mutable_api, ExData, ExDataMut, GetExData, Index, LazyIndex, SetExData,
+    api, ex_data_indexes, mutable_api, ownership_ex_data, ExData, ExDataMut, ExDataOwnership,
+    GetExData, Index, LazyIndex, LinkOwnership, SetExData,
 };
 use crate::ffi;
 use crate::hash::{DigestBytes, MessageDigest};
 use crate::nid::Nid;
 use crate::pkey::{HasPrivate, HasPublic, PKey, PKeyRef, Public};
-use crate::ssl::SslRef;
+use crate::ssl::{Ssl, SslRef};
 use crate::stack::{Stack, StackRef, Stackable};
 use crate::string::OpensslString;
 use crate::try_int;
@@ -62,11 +63,12 @@ static SSL_INDEX: LazyLock<Index<X509StoreContext, SslRef>> = LazyLock::new(|| u
         .expect("BUG: store context SSL index missing");
     Index::from_raw(index)
 });
-static X509_STORE_CONTEXT_OWNERSHIP_INDEX: LazyIndex<X509StoreContext, ()> = LazyIndex::new();
+static X509_STORE_CONTEXT_OWNERSHIP_INDEX: LazyIndex<X509StoreContext, ExDataOwnership<()>> =
+    LazyIndex::new();
 
 foreign_type_and_impl_send_sync! {
     type CType = ffi::X509_STORE_CTX;
-    fn drop = ffi::X509_STORE_CTX_free;
+    fn drop = crate::ex_data::x509_store_context_free;
 
     /// An `X509` certificate store context.
     pub struct X509StoreContext;
@@ -79,7 +81,7 @@ unsafe impl ExData for X509StoreContext {
 
     const NEW_INDEX: crate::ex_data::NewExDataIndex = ffi::X509_STORE_CTX_get_ex_new_index;
     const GET: GetExData<Self::Ref> = ffi::X509_STORE_CTX_get_ex_data;
-    const OWNERSHIP_INDEX: &'static LazyIndex<Self::Owner, Self::Ownership> =
+    const OWNERSHIP_INDEX: &'static LazyIndex<Self::Owner, ExDataOwnership<Self::Ownership>> =
         &X509_STORE_CONTEXT_OWNERSHIP_INDEX;
 }
 
@@ -90,12 +92,24 @@ unsafe impl ExData for X509StoreContextRef {
 
     const NEW_INDEX: crate::ex_data::NewExDataIndex = <X509StoreContext as ExData>::NEW_INDEX;
     const GET: GetExData<Self::Ref> = <X509StoreContext as ExData>::GET;
-    const OWNERSHIP_INDEX: &'static LazyIndex<Self::Owner, Self::Ownership> =
+    const OWNERSHIP_INDEX: &'static LazyIndex<Self::Owner, ExDataOwnership<Self::Ownership>> =
         <X509StoreContext as ExData>::OWNERSHIP_INDEX;
+}
+
+unsafe fn link_x509_store_context_ownership(
+    ptr: *mut ffi::X509_STORE_CTX,
+    ownership: *mut ExDataOwnership<()>,
+) {
+    let context = unsafe { X509StoreContextRef::from_ptr(ptr) };
+    if let Some(ssl) = context.ssl() {
+        let ssl_ownership = ownership_ex_data::<Ssl>(ssl.as_ptr());
+        unsafe { (*ssl_ownership).state.x509_store_contexts.push(ownership) };
+    }
 }
 
 unsafe impl ExDataMut for X509StoreContextRef {
     const SET: SetExData<Self::Ref> = ffi::X509_STORE_CTX_set_ex_data;
+    const LINK_OWNERSHIP: LinkOwnership<Self> = link_x509_store_context_ownership;
 }
 
 api!(
@@ -165,7 +179,9 @@ impl X509StoreContextRef {
         impl Drop for Cleanup<'_> {
             fn drop(&mut self) {
                 unsafe {
-                    ffi::X509_STORE_CTX_cleanup(self.0.as_ptr());
+                    crate::ex_data::with_x509_store_context_cleanup(self.0.as_ptr(), || {
+                        ffi::X509_STORE_CTX_cleanup(self.0.as_ptr());
+                    });
                 }
             }
         }
@@ -173,11 +189,16 @@ impl X509StoreContextRef {
         unsafe {
             let cleanup = Cleanup(self);
 
-            cvt(ffi::X509_STORE_CTX_init(
+            cvt(crate::ex_data::with_x509_store_context_cleanup(
                 cleanup.0.as_ptr(),
-                trust.as_ptr(),
-                cert.as_ptr(),
-                cert_chain.as_ptr(),
+                || {
+                    ffi::X509_STORE_CTX_init(
+                        cleanup.0.as_ptr(),
+                        trust.as_ptr(),
+                        cert.as_ptr(),
+                        cert_chain.as_ptr(),
+                    )
+                },
             ))?;
 
             with_context(cleanup.0)
@@ -198,13 +219,20 @@ impl X509StoreContextRef {
         cert_chain: Stack<X509>,
     ) -> Result<(), ErrorStack> {
         unsafe {
-            if let Err(e) = cvt(ffi::X509_STORE_CTX_init(
+            if let Err(e) = cvt(crate::ex_data::with_x509_store_context_cleanup(
                 self.as_ptr(),
-                trust.as_ptr(),
-                cert.as_ptr(),
-                cert_chain.as_ptr(),
+                || {
+                    ffi::X509_STORE_CTX_init(
+                        self.as_ptr(),
+                        trust.as_ptr(),
+                        cert.as_ptr(),
+                        cert_chain.as_ptr(),
+                    )
+                },
             )) {
-                ffi::X509_STORE_CTX_cleanup(self.as_ptr());
+                crate::ex_data::with_x509_store_context_cleanup(self.as_ptr(), || {
+                    ffi::X509_STORE_CTX_cleanup(self.as_ptr());
+                });
 
                 return Err(e);
             }

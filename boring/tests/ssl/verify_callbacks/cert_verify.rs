@@ -1,10 +1,39 @@
 use boring::hash::MessageDigest;
 use boring::ssl::{SslContextBuilder, SslMethod, SslVerifyMode};
-use boring::x509::X509StoreContextRef;
-use std::sync::atomic::{AtomicBool, Ordering};
+use boring::x509::{X509StoreContext, X509StoreContextRef};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use crate::server::Server;
+
+struct TrackDrop(Arc<AtomicUsize>);
+
+impl Drop for TrackDrop {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+#[test]
+fn defers_store_context_ex_data_until_ssl_drop() {
+    let index = X509StoreContext::new_ex_index().unwrap();
+    let drops = Arc::new(AtomicUsize::new(0));
+    let server = Server::builder().build();
+    let mut client = server.client_with_root_ca();
+    client.ctx().set_verify(SslVerifyMode::PEER);
+    client.ctx().set_cert_verify_callback({
+        let drops = drops.clone();
+        move |context| {
+            context.set_ex_data(index, TrackDrop(drops.clone()));
+            context.verify_cert().unwrap()
+        }
+    });
+
+    let stream = client.connect();
+    assert_eq!(drops.load(Ordering::SeqCst), 0);
+    drop(stream);
+    assert_eq!(drops.load(Ordering::SeqCst), 1);
+}
 
 #[test]
 fn error_when_trusted_but_callback_returns_false() {

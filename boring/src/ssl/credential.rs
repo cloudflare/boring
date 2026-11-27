@@ -3,7 +3,7 @@ use crate::cvt_p;
 use crate::error::ErrorStack;
 use crate::ex_data::{
     api, has_ownership_ex_data, mutable_api, ownership_ex_data, try_ensure_ownership_ex_data,
-    ExData, ExDataMut, GetExData, LazyIndex, SetExData,
+    ExData, ExDataMut, ExDataOwnership, GetExData, LazyIndex, SetExData,
 };
 use crate::pkey::{PKeyRef, Private};
 use crate::{cvt_0i, ffi};
@@ -13,8 +13,10 @@ use std::ffi::{c_int, c_void};
 use std::mem;
 #[cfg(feature = "rpk")]
 use std::ptr;
-static SSL_CREDENTIAL_OWNERSHIP_INDEX: LazyIndex<SslCredential, SslCredentialOwnership> =
-    LazyIndex::new();
+static SSL_CREDENTIAL_OWNERSHIP_INDEX: LazyIndex<
+    SslCredential,
+    ExDataOwnership<SslCredentialOwnership>,
+> = LazyIndex::new();
 
 #[derive(Default)]
 pub(crate) struct SslCredentialOwnership {
@@ -23,7 +25,7 @@ pub(crate) struct SslCredentialOwnership {
 
 foreign_type_and_impl_send_sync! {
     type CType = ffi::SSL_CREDENTIAL;
-    fn drop = ffi::SSL_CREDENTIAL_free;
+    fn drop = crate::ex_data::ssl_credential_free;
     fn clone = clone_ssl_credential;
 
     /// A credential.
@@ -54,7 +56,7 @@ impl SslCredentialRef {
             return None;
         }
         let ownership = ownership_ex_data::<Self>(self.as_ptr());
-        Some(unsafe { &*ownership })
+        Some(unsafe { &(*ownership).state })
     }
 }
 
@@ -73,7 +75,7 @@ unsafe impl ExData for SslCredential {
             GetExData<Self::Ref>,
         >(ffi::SSL_CREDENTIAL_get_ex_data)
     };
-    const OWNERSHIP_INDEX: &'static LazyIndex<Self::Owner, Self::Ownership> =
+    const OWNERSHIP_INDEX: &'static LazyIndex<Self::Owner, ExDataOwnership<Self::Ownership>> =
         &SSL_CREDENTIAL_OWNERSHIP_INDEX;
 }
 
@@ -84,7 +86,7 @@ unsafe impl ExData for SslCredentialRef {
 
     const NEW_INDEX: crate::ex_data::NewExDataIndex = <SslCredential as ExData>::NEW_INDEX;
     const GET: GetExData<Self::Ref> = <SslCredential as ExData>::GET;
-    const OWNERSHIP_INDEX: &'static LazyIndex<Self::Owner, Self::Ownership> =
+    const OWNERSHIP_INDEX: &'static LazyIndex<Self::Owner, ExDataOwnership<Self::Ownership>> =
         <SslCredential as ExData>::OWNERSHIP_INDEX;
 }
 
@@ -95,7 +97,7 @@ unsafe impl ExData for SslCredentialBuilder {
 
     const NEW_INDEX: crate::ex_data::NewExDataIndex = <SslCredential as ExData>::NEW_INDEX;
     const GET: GetExData<Self::Ref> = <SslCredential as ExData>::GET;
-    const OWNERSHIP_INDEX: &'static LazyIndex<Self::Owner, Self::Ownership> =
+    const OWNERSHIP_INDEX: &'static LazyIndex<Self::Owner, ExDataOwnership<Self::Ownership>> =
         <SslCredential as ExData>::OWNERSHIP_INDEX;
 }
 
@@ -113,7 +115,7 @@ impl SslCredentialBuilder {
 
     pub(crate) fn try_ownership_mut(&mut self) -> Result<&mut SslCredentialOwnership, ErrorStack> {
         let ownership = try_ensure_ownership_ex_data::<Self>(self.as_ptr())?;
-        Ok(unsafe { &mut *ownership })
+        Ok(unsafe { &mut (*ownership).state })
     }
 
     // Sets the private key of the credential.
