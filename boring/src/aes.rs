@@ -163,7 +163,7 @@ pub fn unwrap_key(
         let written = ffi::AES_unwrap_key(
             std::ptr::addr_of!(key.0).cast_mut(), // this is safe, the implementation only uses the key as a const pointer.
             iv.as_ref().map_or(ptr::null(), |iv| iv.as_ptr().cast()),
-            out.as_ptr().cast_mut(),
+            out.as_mut_ptr(),
             in_.as_ptr().cast(),
             in_.len(),
         );
