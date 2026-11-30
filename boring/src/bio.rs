@@ -64,6 +64,7 @@ impl MemBio {
             if ptr.is_null() {
                 return &[];
             }
+            // SAFETY: the null case is handled above and the memory BIO owns `len` bytes.
             slice::from_raw_parts(ptr.cast_const().cast(), len as usize)
         }
     }
