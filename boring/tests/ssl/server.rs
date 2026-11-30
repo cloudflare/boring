@@ -1,13 +1,13 @@
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::ptr::NonNull;
 use std::thread::{self, JoinHandle};
 
-use foreign_types::ForeignType;
-
-use crate::ffi;
-use crate::ssl::{
+use boring::ssl::{
     HandshakeError, Ssl, SslContext, SslContextBuilder, SslFiletype, SslMethod, SslRef, SslStream,
 };
+use boring_sys as ffi;
+use foreign_types::ForeignType;
 
 pub struct Server {
     handle: Option<JoinHandle<()>>,
@@ -25,7 +25,7 @@ impl Drop for Server {
 impl Server {
     pub fn builder() -> Builder {
         let mut ctx = SslContext::builder(SslMethod::tls()).unwrap();
-        ctx.set_certificate_chain_file("src/ssl/test/cert.pem")
+        ctx.set_certificate_chain_file("tests/ssl/cert.pem")
             .unwrap();
         ctx.set_private_key_file("test/key.pem", SslFiletype::PEM)
             .unwrap();
@@ -147,8 +147,9 @@ impl Builder {
             while count > 0 {
                 let socket = socket.accept().unwrap().0;
                 let mut ssl = if raw_ssl_new {
-                    let ptr = unsafe { crate::cvt_p(ffi::SSL_new(ctx.as_ptr())).unwrap() };
-                    unsafe { Ssl::from_ptr(ptr) }
+                    let ptr = NonNull::new(unsafe { ffi::SSL_new(ctx.as_ptr()) })
+                        .expect("SSL_new failed");
+                    unsafe { Ssl::from_ptr(ptr.as_ptr()) }
                 } else {
                     Ssl::new(&ctx).unwrap()
                 };

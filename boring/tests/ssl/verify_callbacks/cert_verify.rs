@@ -1,9 +1,10 @@
-use crate::hash::MessageDigest;
-use crate::ssl::test::Server;
-use crate::ssl::{SslContextBuilder, SslMethod, SslVerifyMode};
-use crate::x509::X509StoreContextRef;
+use boring::hash::MessageDigest;
+use boring::ssl::{SslContextBuilder, SslMethod, SslVerifyMode};
+use boring::x509::X509StoreContextRef;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+
+use crate::server::Server;
 
 #[test]
 fn error_when_trusted_but_callback_returns_false() {
@@ -99,8 +100,8 @@ fn callback_receives_correct_certificate() {
     // but client doesn't load the root as trusted.
     // So we expect an error.
     let mut client = server.client();
-    let leaf_sha1 = super::cert_fixture::CERT_SHA1;
-    let root_sha1 = super::cert_fixture::ROOT_CA_SHA1;
+    let leaf_sha1 = crate::cert_fixture::CERT_SHA1;
+    let root_sha1 = crate::cert_fixture::ROOT_CA_SHA1;
     client.ctx().set_verify(SslVerifyMode::PEER);
     client.ctx().set_cert_verify_callback(move |x509| {
         assert!(!x509.verify_cert().unwrap());
@@ -148,8 +149,8 @@ fn callback_receives_correct_certificate() {
 fn callback_receives_correct_chain() {
     let server = Server::builder().build();
     let mut client = server.client_with_root_ca();
-    let leaf_sha1 = super::cert_fixture::CERT_SHA1;
-    let root_sha1 = super::cert_fixture::ROOT_CA_SHA1;
+    let leaf_sha1 = crate::cert_fixture::CERT_SHA1;
+    let root_sha1 = crate::cert_fixture::ROOT_CA_SHA1;
     client.ctx().set_verify(SslVerifyMode::PEER);
     client.ctx().set_cert_verify_callback(move |x509| {
         assert!(x509.verify_cert().unwrap());

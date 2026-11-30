@@ -2,8 +2,8 @@ use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use crate::ssl::test::server::Server;
-use crate::ssl::{
+use super::server::Server;
+use boring::ssl::{
     ErrorCode, GetSessionPendingError, HandshakeError, Ssl, SslContext, SslContextBuilder,
     SslMethod, SslOptions, SslSession, SslSessionCacheMode, SslVersion,
 };

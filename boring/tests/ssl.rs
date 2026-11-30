@@ -8,38 +8,47 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
 
-use crate::asn1::Asn1StringRef;
-use crate::error::ErrorStack;
-use crate::hash::MessageDigest;
-use crate::pkey::{Id, PKey};
-use crate::srtp::SrtpProfileId;
-use crate::ssl::test::server::Server;
-use crate::ssl::{
-    self, ExtensionType, ShutdownResult, ShutdownState, SniError, Ssl, SslAcceptor,
-    SslAcceptorBuilder, SslAlert, SslConnector, SslContext, SslFiletype, SslInfoCallbackMode,
-    SslMethod, SslOptions, SslRef, SslSignatureAlgorithm, SslStream, SslVerifyMode,
+use self::server::Server;
+use boring::asn1::Asn1StringRef;
+use boring::error::ErrorStack;
+use boring::hash::MessageDigest;
+use boring::pkey::{Id, PKey};
+use boring::srtp::SrtpProfileId;
+use boring::ssl::{
+    self, CompliancePolicy, ExtensionType, ShutdownResult, ShutdownState, SniError, Ssl,
+    SslAcceptor, SslAcceptorBuilder, SslAlert, SslConnector, SslContext, SslFiletype,
+    SslInfoCallbackMode, SslMethod, SslOptions, SslRef, SslSignatureAlgorithm, SslStream,
+    SslVerifyMode,
 };
-use crate::ssl::{HandshakeError, SslVersion};
-use crate::x509::store::X509StoreBuilder;
-use crate::x509::verify::X509CheckFlags;
-use crate::x509::{X509Name, X509};
+use boring::ssl::{HandshakeError, SslVersion};
+use boring::stack::StackRef;
+use boring::x509::store::{X509StoreBuilder, X509StoreBuilderRef, X509StoreRef};
+use boring::x509::verify::X509CheckFlags;
+use boring::x509::{X509Name, X509Object, X509};
 
-use super::CompliancePolicy;
-
+#[path = "ssl/cert_compressor.rs"]
 mod cert_compressor;
+#[path = "ssl/cert_fixture.rs"]
+#[allow(dead_code)]
 pub(crate) mod cert_fixture;
-mod cert_verify;
-mod custom_verify;
+#[path = "ssl/ech.rs"]
 mod ech;
+#[path = "ssl/private_key_method.rs"]
 mod private_key_method;
+#[path = "ssl/server.rs"]
 mod server;
+#[path = "ssl/session.rs"]
 mod session;
+#[path = "ssl/session_resumption.rs"]
 mod session_resumption;
+#[path = "ssl/verify.rs"]
 mod verify;
+#[path = "ssl/verify_callbacks/mod.rs"]
+mod verify_callbacks;
 
-static ROOT_CERT: &[u8] = include_bytes!("../../../test/root-ca.pem");
-static CERT: &[u8] = include_bytes!("cert.pem");
-static KEY: &[u8] = include_bytes!("../../../test/key.pem");
+static ROOT_CERT: &[u8] = include_bytes!("../test/root-ca.pem");
+static CERT: &[u8] = include_bytes!("ssl/cert.pem");
+static KEY: &[u8] = include_bytes!("../test/key.pem");
 const TEST_CERT_DIGEST: &str = cert_fixture::CERT_SHA1;
 
 fn fixture_verify_time() -> libc::time_t {
@@ -51,6 +60,29 @@ fn fixture_verify_store() -> X509StoreBuilder {
     store.add_cert(X509::from_pem(ROOT_CERT).unwrap()).unwrap();
     store.verify_param_mut().set_time(fixture_verify_time());
     store
+}
+
+trait StoreRef {
+    fn as_store_ptr(&self) -> *mut boring_sys::X509_STORE;
+}
+
+impl StoreRef for X509StoreBuilderRef {
+    fn as_store_ptr(&self) -> *mut boring_sys::X509_STORE {
+        self.as_ptr()
+    }
+}
+
+impl StoreRef for X509StoreRef {
+    fn as_store_ptr(&self) -> *mut boring_sys::X509_STORE {
+        self.as_ptr()
+    }
+}
+
+fn store_objects_len(store: &(impl StoreRef + ?Sized)) -> usize {
+    unsafe {
+        StackRef::<X509Object>::from_ptr(boring_sys::X509_STORE_get0_objects(store.as_store_ptr()))
+            .len()
+    }
 }
 
 fn malformed_certificate_der() -> Vec<u8> {
@@ -167,7 +199,7 @@ fn test_connect_with_srtp_ctx() {
         let mut ctx = SslContext::builder(SslMethod::dtls()).unwrap();
         ctx.set_tlsext_use_srtp("SRTP_AES128_CM_SHA1_80:SRTP_AES128_CM_SHA1_32")
             .unwrap();
-        ctx.set_certificate_file(Path::new("src/ssl/test/cert.pem"), SslFiletype::PEM)
+        ctx.set_certificate_file(Path::new("tests/ssl/cert.pem"), SslFiletype::PEM)
             .unwrap();
         ctx.set_private_key_file(Path::new("test/key.pem"), SslFiletype::PEM)
             .unwrap();
@@ -223,7 +255,7 @@ fn test_connect_with_srtp_ssl() {
     let guard = thread::spawn(move || {
         let stream = listener.accept().unwrap().0;
         let mut ctx = SslContext::builder(SslMethod::dtls()).unwrap();
-        ctx.set_certificate_file(Path::new("src/ssl/test/cert.pem"), SslFiletype::PEM)
+        ctx.set_certificate_file(Path::new("tests/ssl/cert.pem"), SslFiletype::PEM)
             .unwrap();
         ctx.set_private_key_file(Path::new("test/key.pem"), SslFiletype::PEM)
             .unwrap();
@@ -290,7 +322,7 @@ fn test_dtls_1_3_version() {
     let guard = thread::spawn(move || {
         let stream = listener.accept().unwrap().0;
         let mut ctx = SslContext::builder(SslMethod::dtls()).unwrap();
-        ctx.set_certificate_file(Path::new("src/ssl/test/cert.pem"), SslFiletype::PEM)
+        ctx.set_certificate_file(Path::new("tests/ssl/cert.pem"), SslFiletype::PEM)
             .unwrap();
         ctx.set_private_key_file(Path::new("test/key.pem"), SslFiletype::PEM)
             .unwrap();
@@ -435,36 +467,36 @@ fn test_select_cert_last_setter_wins() {
 fn test_mutable_store() {
     #![allow(deprecated)]
 
-    let cert = include_bytes!("cert.pem");
+    let cert = include_bytes!("ssl/cert.pem");
     let cert = X509::from_pem(cert).unwrap();
-    let cert2 = include_bytes!("../../../test/root-ca.pem");
+    let cert2 = include_bytes!("../test/root-ca.pem");
     let cert2 = X509::from_pem(cert2).unwrap();
 
     let mut ctx = SslContext::builder(SslMethod::tls()).unwrap();
     ctx.cert_store_mut().add_cert(cert.clone()).unwrap();
-    assert_eq!(1, ctx.cert_store().objects_len());
+    assert_eq!(1, store_objects_len(ctx.cert_store()));
 
     ctx.set_cert_store_builder(X509StoreBuilder::new().unwrap());
-    assert_eq!(0, ctx.cert_store().objects_len());
+    assert_eq!(0, store_objects_len(ctx.cert_store()));
 
     ctx.cert_store_mut().add_cert(cert.clone()).unwrap();
-    assert_eq!(1, ctx.cert_store().objects_len());
+    assert_eq!(1, store_objects_len(ctx.cert_store()));
 
     let mut new_store = X509StoreBuilder::new().unwrap();
     new_store.add_cert(&cert).unwrap();
     new_store.add_cert(&cert2).unwrap();
     let new_store = new_store.build();
-    assert_eq!(2, new_store.objects_len());
+    assert_eq!(2, store_objects_len(&*new_store));
 
     ctx.set_cert_store_ref(&new_store);
-    assert_eq!(2, ctx.cert_store().objects_len());
+    assert_eq!(2, store_objects_len(ctx.cert_store()));
     assert!(std::ptr::eq(new_store.as_ptr(), ctx.cert_store().as_ptr()));
 
     let ctx = ctx.build();
     assert!(std::ptr::eq(new_store.as_ptr(), ctx.cert_store().as_ptr()));
 
     drop(new_store);
-    assert_eq!(2, ctx.cert_store().objects_len());
+    assert_eq!(2, store_objects_len(ctx.cert_store()));
 }
 
 #[test]
@@ -729,38 +761,6 @@ fn refcount_ssl_context() {
         let new_ctx_a = SslContext::builder(SslMethod::tls()).unwrap().build();
         let _new_ctx_b = ssl.set_ssl_context(&new_ctx_a);
     }
-}
-
-#[test]
-fn raw_ssl_preserves_context_before_first_context_swap() {
-    let initial_ctx = SslContext::builder(SslMethod::tls()).unwrap().build();
-    let mut ssl = unsafe { Ssl::from_ptr(crate::ffi::SSL_new(initial_ctx.as_ptr())) };
-
-    assert_eq!(ssl.session_ctx().as_ptr(), initial_ctx.as_ptr());
-
-    let replacement_ctx = SslContext::builder(SslMethod::tls()).unwrap().build();
-    ssl.set_ssl_context(&replacement_ctx).unwrap();
-
-    assert_eq!(ssl.ssl_context().as_ptr(), replacement_ctx.as_ptr());
-    assert_eq!(ssl.session_ctx().as_ptr(), initial_ctx.as_ptr());
-
-    let second_replacement_ctx = SslContext::builder(SslMethod::tls()).unwrap().build();
-    ssl.set_ssl_context(&second_replacement_ctx).unwrap();
-
-    assert_eq!(ssl.ssl_context().as_ptr(), second_replacement_ctx.as_ptr());
-    assert_eq!(ssl.session_ctx().as_ptr(), initial_ctx.as_ptr());
-}
-
-#[test]
-fn raw_ssl_new_custom_verify() {
-    let server = Server::builder().build();
-    let mut ctx = SslContext::builder(SslMethod::tls()).unwrap();
-    ctx.set_custom_verify_callback(SslVerifyMode::PEER, |_ssl| Ok(()));
-    let ctx = ctx.build();
-    let ssl = unsafe { Ssl::from_ptr(crate::ffi::SSL_new(ctx.as_ptr())) };
-    let mut stream = ssl.connect(server.connect_tcp()).unwrap();
-
-    stream.read_exact(&mut [0]).unwrap();
 }
 
 #[test]
@@ -1081,7 +1081,7 @@ fn keying_export() {
     let guard = thread::spawn(move || {
         let stream = listener.accept().unwrap().0;
         let mut ctx = SslContext::builder(SslMethod::tls()).unwrap();
-        ctx.set_certificate_file(Path::new("src/ssl/test/cert.pem"), SslFiletype::PEM)
+        ctx.set_certificate_file(Path::new("tests/ssl/cert.pem"), SslFiletype::PEM)
             .unwrap();
         ctx.set_private_key_file(Path::new("test/key.pem"), SslFiletype::PEM)
             .unwrap();
@@ -1359,7 +1359,7 @@ fn sni_callback_retains_selected_context_during_invocation() {
         let session_ctx = ssl.ssl_context().to_owned();
         let mut replacement_ctx = SslContext::builder(SslMethod::tls()).unwrap();
         replacement_ctx
-            .set_certificate_chain_file("src/ssl/test/cert.pem")
+            .set_certificate_chain_file("tests/ssl/cert.pem")
             .unwrap();
         replacement_ctx
             .set_private_key_file("test/key.pem", SslFiletype::PEM)
@@ -1603,7 +1603,7 @@ fn test_ssl_set_compliance() {
 
 #[test]
 fn ex_data_drop() {
-    use crate::ssl::SslContextBuilder;
+    use boring::ssl::SslContextBuilder;
     use std::sync::atomic::AtomicU32;
     use std::sync::atomic::Ordering::Relaxed;
     use std::sync::Arc;
@@ -1711,7 +1711,7 @@ fn peer_signature_algorithm_mtls_server_sees_client() {
     let mut client_builder = server.client_with_root_ca();
     client_builder
         .ctx()
-        .set_certificate_chain_file("src/ssl/test/cert.pem")
+        .set_certificate_chain_file("tests/ssl/cert.pem")
         .unwrap();
     client_builder
         .ctx()
@@ -1787,7 +1787,7 @@ fn signature_algorithm_used_mtls_client() {
     let mut client_builder = server.client_with_root_ca();
     client_builder
         .ctx()
-        .set_certificate_chain_file("src/ssl/test/cert.pem")
+        .set_certificate_chain_file("tests/ssl/cert.pem")
         .unwrap();
     client_builder
         .ctx()

@@ -6,7 +6,6 @@ use crate::hash::MessageDigest;
 use crate::nid::Nid;
 use crate::pkey::{PKey, Private};
 use crate::rsa::Rsa;
-use crate::ssl::test::cert_fixture;
 use crate::stack::Stack;
 use crate::x509::extension::{
     AuthorityKeyIdentifier, BasicConstraints, ExtendedKeyUsage, KeyUsage, SubjectAlternativeName,
@@ -16,10 +15,10 @@ use crate::x509::store::X509StoreBuilder;
 use crate::x509::verify::X509CheckFlags;
 use crate::x509::{X509Extension, X509Name, X509Req, X509StoreContext, X509};
 
-const TEST_CERT: &[u8] = include_bytes!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/src/ssl/test/cert.pem"
-));
+#[path = "../../../tests/ssl/cert_fixture.rs"]
+mod cert_fixture;
+
+const TEST_CERT: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/ssl/cert.pem"));
 const TEST_CERT_DIGEST: &str = cert_fixture::CERT_SHA1;
 
 fn fixture_verify_time() -> libc::time_t {

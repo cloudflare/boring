@@ -1,9 +1,9 @@
 use std::io::Write as _;
 
 use super::server::Server;
-use crate::ssl::CertificateCompressor;
-use crate::x509::store::X509StoreBuilder;
-use crate::x509::X509;
+use boring::ssl::CertificateCompressor;
+use boring::x509::store::X509StoreBuilder;
+use boring::x509::X509;
 
 struct BrotliCompressor {
     q: u32,
@@ -17,8 +17,8 @@ impl Default for BrotliCompressor {
 }
 
 impl CertificateCompressor for BrotliCompressor {
-    const ALGORITHM: crate::ssl::CertificateCompressionAlgorithm =
-        crate::ssl::CertificateCompressionAlgorithm(1234);
+    const ALGORITHM: boring::ssl::CertificateCompressionAlgorithm =
+        boring::ssl::CertificateCompressionAlgorithm::BROTLI;
 
     const CAN_COMPRESS: bool = true;
 

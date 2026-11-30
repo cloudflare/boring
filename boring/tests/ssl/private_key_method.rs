@@ -1,12 +1,12 @@
 use super::server::{Builder, Server};
 use super::KEY;
-use crate::hash::MessageDigest;
-use crate::pkey::PKey;
-use crate::rsa::Padding;
-use crate::sign::{RsaPssSaltlen, Signer};
+use boring::hash::MessageDigest;
+use boring::pkey::PKey;
+use boring::rsa::Padding;
+use boring::sign::{RsaPssSaltlen, Signer};
 #[cfg(feature = "rpk")]
-use crate::ssl::{CertificateType, SslCredential, SslCredentialBuilder, SslVerifyMode};
-use crate::ssl::{
+use boring::ssl::{CertificateType, SslCredential, SslCredentialBuilder, SslVerifyMode};
+use boring::ssl::{
     ErrorCode, HandshakeError, PrivateKeyMethod, PrivateKeyMethodError, SslRef,
     SslSignatureAlgorithm,
 };

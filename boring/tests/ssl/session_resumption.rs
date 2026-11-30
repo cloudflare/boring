@@ -1,17 +1,13 @@
 use super::server::Server;
-use crate::ffi;
-use crate::ssl::test::MessageDigest;
-use crate::ssl::HmacCtxRef;
-use crate::ssl::Ssl;
-use crate::ssl::SslContext;
-use crate::ssl::SslFiletype;
-use crate::ssl::SslMethod;
-use crate::ssl::SslRef;
-use crate::ssl::SslSession;
-use crate::ssl::SslSessionCacheMode;
-use crate::ssl::TicketKeyCallbackResult;
-use crate::symm::Cipher;
-use crate::symm::CipherCtxRef;
+use boring::hash::MessageDigest;
+use boring::hmac::HmacCtxRef;
+use boring::ssl::{
+    Ssl, SslContext, SslFiletype, SslMethod, SslRef, SslSession, SslSessionCacheMode,
+    TicketKeyCallbackResult,
+};
+use boring::symm::Cipher;
+use boring::symm::CipherCtxRef;
+use boring_sys as ffi;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Arc;
 use std::sync::OnceLock;
@@ -91,7 +87,7 @@ fn ticket_key_callback_uses_initial_context_after_context_swap() {
 
     let mut replacement_context = SslContext::builder(SslMethod::tls()).unwrap();
     replacement_context
-        .set_certificate_chain_file("src/ssl/test/cert.pem")
+        .set_certificate_chain_file("tests/ssl/cert.pem")
         .unwrap();
     replacement_context
         .set_private_key_file("test/key.pem", SslFiletype::PEM)

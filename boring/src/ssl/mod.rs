@@ -126,8 +126,6 @@ mod credential;
 mod ech;
 mod error;
 mod mut_only;
-#[cfg(test)]
-pub(crate) mod test;
 
 bitflags! {
     /// Options controlling the behavior of an `SslContext`.
