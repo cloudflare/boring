@@ -878,6 +878,7 @@ pub fn select_next_proto<'a>(server: &'a [u8], client: &'a [u8]) -> Option<&'a [
         );
 
         if r == ffi::OPENSSL_NPN_NEGOTIATED {
+            // SAFETY: BoringSSL only negotiates a non-empty protocol from either input.
             Some(slice::from_raw_parts(out.cast_const(), outlen as usize))
         } else {
             None
@@ -2527,6 +2528,7 @@ impl SslContextRef {
                 return None;
             }
 
+            // SAFETY: BoringSSL's non-empty certificate-type array has allocated storage.
             Some(slice::from_raw_parts(
                 types.cast::<CertificateType>(),
                 types_len,
@@ -2567,6 +2569,7 @@ impl ClientHello<'_> {
             if result == 0 {
                 return None;
             }
+            // SAFETY: the extension points into the non-null ClientHello backing buffer.
             Some(slice::from_raw_parts(ptr, len))
         }
     }
@@ -2601,18 +2604,21 @@ impl ClientHello<'_> {
     /// Returns the raw data of the client hello message
     #[must_use]
     pub fn as_bytes(&self) -> &[u8] {
+        // SAFETY: BoringSSL points this at the parsed ClientHello backing buffer.
         unsafe { slice::from_raw_parts(self.0.client_hello, self.0.client_hello_len) }
     }
 
     /// Returns the client random data
     #[must_use]
     pub fn random(&self) -> &[u8] {
+        // SAFETY: BoringSSL points this at the parsed ClientHello backing buffer.
         unsafe { slice::from_raw_parts(self.0.random, self.0.random_len) }
     }
 
     /// Returns the raw list of ciphers supported by the client in its Client Hello record.
     #[must_use]
     pub fn ciphers(&self) -> &[u8] {
+        // SAFETY: BoringSSL points this at the parsed ClientHello backing buffer.
         unsafe { slice::from_raw_parts(self.0.cipher_suites, self.0.cipher_suites_len) }
     }
 }
@@ -2824,7 +2830,12 @@ impl SslSessionRef {
         unsafe {
             let mut len = 0;
             let p = ffi::SSL_SESSION_get_id(self.as_ptr(), &mut len);
-            slice::from_raw_parts(p, len as usize)
+            if len == 0 {
+                &[]
+            } else {
+                // SAFETY: BoringSSL allocates storage for every non-empty session ID.
+                slice::from_raw_parts(p, len as usize)
+            }
         }
     }
 
@@ -3545,6 +3556,7 @@ impl SslRef {
             if data.is_null() {
                 None
             } else {
+                // SAFETY: BoringSSL returned a non-null protocol buffer of this length.
                 Some(slice::from_raw_parts(data, len as usize))
             }
         }
@@ -3810,6 +3822,7 @@ impl SslRef {
             if len == 0 {
                 None
             } else {
+                // SAFETY: a non-empty OCSP response is backed by a `CRYPTO_BUFFER`.
                 Some(slice::from_raw_parts(p, len))
             }
         }
@@ -4038,6 +4051,7 @@ impl SslRef {
             if data.is_null() {
                 None
             } else {
+                // SAFETY: BoringSSL returned a non-null config buffer of this length.
                 Some(slice::from_raw_parts(data, len))
             }
         }
@@ -4060,6 +4074,7 @@ impl SslRef {
             if data.is_null() {
                 None
             } else {
+                // SAFETY: BoringSSL returned a non-null name buffer of this length.
                 Some(slice::from_raw_parts(data.cast::<u8>(), len))
             }
         }
@@ -4174,6 +4189,7 @@ impl SslRef {
                 return None;
             }
 
+            // SAFETY: BoringSSL's non-empty certificate-type array has allocated storage.
             Some(slice::from_raw_parts(
                 types.cast::<CertificateType>(),
                 types_len,
