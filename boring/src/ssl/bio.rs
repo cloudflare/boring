@@ -116,6 +116,7 @@ unsafe extern "C" fn bwrite<S: Write>(bio: *mut BIO, buf: *const c_char, len: c_
         };
 
         let state = state::<S>(bio);
+        // SAFETY: BoringSSL only invokes BIO callbacks with a positive length and valid buffer.
         let buf = slice::from_raw_parts(buf.cast(), len);
 
         match catch_unwind(AssertUnwindSafe(|| state.stream.write(buf))) {
@@ -144,6 +145,7 @@ unsafe extern "C" fn bread<S: Read>(bio: *mut BIO, buf: *mut c_char, len: c_int)
         };
 
         let state = state::<S>(bio);
+        // SAFETY: BoringSSL only invokes BIO callbacks with a positive length and valid buffer.
         let buf = slice::from_raw_parts_mut(buf.cast(), len);
 
         match catch_unwind(AssertUnwindSafe(|| state.stream.read(buf))) {
