@@ -3,3 +3,10 @@
 - Check BoringSSL source for pointer nullability before calling
   `slice::from_raw_parts(_mut)`, including when length is zero.
 - Slice pointers must be non-null even when length is zero.
+
+# SSL callbacks
+
+- Check BoringSSL source to determine which context owns each callback after
+  context swaps.
+- Callbacks copied into an SSL use its session context.
+- Context-selected callbacks use and retain the selected context.
