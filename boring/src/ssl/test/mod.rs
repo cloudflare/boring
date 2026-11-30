@@ -15,9 +15,9 @@ use crate::pkey::PKey;
 use crate::srtp::SrtpProfileId;
 use crate::ssl::test::server::Server;
 use crate::ssl::{
-    self, ExtensionType, ShutdownResult, ShutdownState, Ssl, SslAcceptor, SslAcceptorBuilder,
-    SslConnector, SslContext, SslFiletype, SslInfoCallbackMode, SslMethod, SslOptions,
-    SslSignatureAlgorithm, SslStream, SslVerifyMode,
+    self, ExtensionType, ShutdownResult, ShutdownState, SniError, Ssl, SslAcceptor,
+    SslAcceptorBuilder, SslAlert, SslConnector, SslContext, SslFiletype, SslInfoCallbackMode,
+    SslMethod, SslOptions, SslRef, SslSignatureAlgorithm, SslStream, SslVerifyMode,
 };
 use crate::ssl::{HandshakeError, SslVersion};
 use crate::x509::store::X509StoreBuilder;
@@ -752,6 +752,18 @@ fn raw_ssl_preserves_context_before_first_context_swap() {
 }
 
 #[test]
+fn raw_ssl_new_custom_verify() {
+    let server = Server::builder().build();
+    let mut ctx = SslContext::builder(SslMethod::tls()).unwrap();
+    ctx.set_custom_verify_callback(SslVerifyMode::PEER, |_ssl| Ok(()));
+    let ctx = ctx.build();
+    let ssl = unsafe { Ssl::from_ptr(crate::ffi::SSL_new(ctx.as_ptr())) };
+    let mut stream = ssl.connect(server.connect_tcp()).unwrap();
+
+    stream.read_exact(&mut [0]).unwrap();
+}
+
+#[test]
 #[cfg_attr(target_os = "windows", ignore)]
 #[cfg_attr(all(target_os = "macos"), ignore)]
 fn default_verify_paths() {
@@ -1175,25 +1187,206 @@ fn psk_ciphers() {
 }
 
 #[test]
-fn sni_callback_swapped_ctx() {
-    static CALLED_BACK: AtomicBool = AtomicBool::new(false);
+fn psk_callbacks_use_initial_context_after_context_swap() {
+    const CIPHER: &str = "PSK-AES128-CBC-SHA";
+    const PSK: &[u8] = b"thisisaverysecurekey";
+    const CLIENT_IDENT: &[u8] = b"thisisaclient";
+    let initial_client_called = Arc::new(AtomicBool::new(false));
+    let initial_client_called_result = initial_client_called.clone();
+    let initial_server_called = Arc::new(AtomicBool::new(false));
+    let initial_server_called_result = initial_server_called.clone();
+    let replacement_client_called = Arc::new(AtomicBool::new(false));
+    let replacement_client_called_result = replacement_client_called.clone();
+    let replacement_server_called = Arc::new(AtomicBool::new(false));
+    let replacement_server_called_result = replacement_server_called.clone();
+
+    let mut server = Server::builder();
+    server.ctx().set_cipher_list(CIPHER).unwrap();
+    server.ctx().set_psk_server_callback(Box::new(
+        move |_: &mut SslRef, identity: Option<&[u8]>, psk: &mut [u8]| {
+            assert_eq!(identity.unwrap_or(&[]), CLIENT_IDENT);
+            psk[..PSK.len()].copy_from_slice(PSK);
+            initial_server_called.store(true, Ordering::SeqCst);
+            Ok(PSK.len())
+        },
+    )
+        as Box<
+            dyn Fn(&mut SslRef, Option<&[u8]>, &mut [u8]) -> Result<usize, ErrorStack>
+                + Send
+                + Sync,
+        >);
+
+    let mut replacement_context = SslContext::builder(SslMethod::tls()).unwrap();
+    replacement_context.set_psk_server_callback(Box::new(
+        move |_: &mut SslRef, identity: Option<&[u8]>, psk: &mut [u8]| {
+            assert_eq!(identity.unwrap_or(&[]), CLIENT_IDENT);
+            psk[..PSK.len()].copy_from_slice(PSK);
+            replacement_server_called.store(true, Ordering::SeqCst);
+            Ok(PSK.len())
+        },
+    )
+        as Box<
+            dyn Fn(&mut SslRef, Option<&[u8]>, &mut [u8]) -> Result<usize, ErrorStack>
+                + Send
+                + Sync,
+        >);
+    let replacement_context = replacement_context.build();
+    server.ssl_cb(move |ssl| ssl.set_ssl_context(&replacement_context).unwrap());
+
+    let server = server.build();
+    let mut client = server.client();
+    client.ctx().set_options(SslOptions::NO_TLSV1_3);
+    client.ctx().set_cipher_list(CIPHER).unwrap();
+    client.ctx().set_psk_client_callback(Box::new(
+        move |_: &mut SslRef, _: Option<&[u8]>, identity: &mut [u8], psk: &mut [u8]| {
+            identity[..CLIENT_IDENT.len()].copy_from_slice(CLIENT_IDENT);
+            identity[CLIENT_IDENT.len()] = 0;
+            psk[..PSK.len()].copy_from_slice(PSK);
+            initial_client_called.store(true, Ordering::SeqCst);
+            Ok(PSK.len())
+        },
+    )
+        as Box<
+            dyn Fn(&mut SslRef, Option<&[u8]>, &mut [u8], &mut [u8]) -> Result<usize, ErrorStack>
+                + Send
+                + Sync,
+        >);
+    let mut client = client.build().builder();
+
+    let mut replacement_context = SslContext::builder(SslMethod::tls()).unwrap();
+    replacement_context.set_psk_client_callback(Box::new(
+        move |_: &mut SslRef, _: Option<&[u8]>, identity: &mut [u8], psk: &mut [u8]| {
+            identity[..CLIENT_IDENT.len()].copy_from_slice(CLIENT_IDENT);
+            identity[CLIENT_IDENT.len()] = 0;
+            psk[..PSK.len()].copy_from_slice(PSK);
+            replacement_client_called.store(true, Ordering::SeqCst);
+            Ok(PSK.len())
+        },
+    )
+        as Box<
+            dyn Fn(&mut SslRef, Option<&[u8]>, &mut [u8], &mut [u8]) -> Result<usize, ErrorStack>
+                + Send
+                + Sync,
+        >);
+    let replacement_context = replacement_context.build();
+    client.ssl().set_ssl_context(&replacement_context).unwrap();
+
+    client.connect();
+
+    assert!(initial_client_called_result.load(Ordering::SeqCst));
+    assert!(initial_server_called_result.load(Ordering::SeqCst));
+    assert!(!replacement_client_called_result.load(Ordering::SeqCst));
+    assert!(!replacement_server_called_result.load(Ordering::SeqCst));
+}
+
+#[test]
+fn sni_callback_uses_replacement_context_after_context_swap() {
+    type Callback = Box<dyn Fn(&mut SslRef, &mut SslAlert) -> Result<(), SniError> + Send + Sync>;
+
+    let initial_called = Arc::new(AtomicBool::new(false));
+    let initial_called_result = initial_called.clone();
+    let replacement_called = Arc::new(AtomicBool::new(false));
+    let replacement_called_result = replacement_called.clone();
+
+    let mut server = Server::builder();
+    server
+        .ctx()
+        .set_servername_callback(Box::new(move |_: &mut SslRef, _: &mut SslAlert| {
+            replacement_called.store(true, Ordering::SeqCst);
+            Ok(())
+        }) as Callback);
+
+    let mut session_ctx = SslContext::builder(SslMethod::tls()).unwrap();
+    session_ctx.set_servername_callback(Box::new(move |_: &mut SslRef, _: &mut SslAlert| {
+        initial_called.store(true, Ordering::SeqCst);
+        Ok(())
+    }) as Callback);
+
+    let replacement_ctx = mem::replace(server.ctx(), session_ctx).build();
+    server.ssl_cb(move |ssl| ssl.set_ssl_context(&replacement_ctx).unwrap());
+
+    let server = server.build();
+    server.client().connect();
+
+    assert!(!initial_called_result.load(Ordering::SeqCst));
+    assert!(replacement_called_result.load(Ordering::SeqCst));
+}
+
+#[test]
+fn sni_callback_falls_back_to_session_ctx_after_context_swap() {
+    type Callback = Box<dyn Fn(&mut SslRef, &mut SslAlert) -> Result<(), SniError> + Send + Sync>;
+
+    let initial_called = Arc::new(AtomicBool::new(false));
+    let initial_called_result = initial_called.clone();
 
     let mut server = Server::builder();
 
-    let mut ctx = SslContext::builder(SslMethod::tls()).unwrap();
-    ctx.set_servername_callback(|_, _| {
-        CALLED_BACK.store(true, Ordering::SeqCst);
+    let mut session_ctx = SslContext::builder(SslMethod::tls()).unwrap();
+    session_ctx.set_servername_callback(Box::new(move |_: &mut SslRef, _: &mut SslAlert| {
+        initial_called.store(true, Ordering::SeqCst);
         Ok(())
-    });
+    }) as Callback);
 
-    let keyed_ctx = mem::replace(server.ctx(), ctx).build();
-    server.ssl_cb(move |ssl| ssl.set_ssl_context(&keyed_ctx).unwrap());
+    let replacement_ctx = mem::replace(server.ctx(), session_ctx).build();
+    server.ssl_cb(move |ssl| ssl.set_ssl_context(&replacement_ctx).unwrap());
 
     let server = server.build();
-
     server.client().connect();
 
-    assert!(CALLED_BACK.load(Ordering::SeqCst));
+    assert!(initial_called_result.load(Ordering::SeqCst));
+}
+
+struct SniContextDropSentinel(Arc<AtomicBool>);
+
+impl Drop for SniContextDropSentinel {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+#[test]
+fn sni_callback_retains_selected_context_during_invocation() {
+    let context_dropped = Arc::new(AtomicBool::new(false));
+    let context_dropped_result = context_dropped.clone();
+    let callback_called = Arc::new(AtomicBool::new(false));
+    let callback_called_result = callback_called.clone();
+    let dropped_during_callback = Arc::new(AtomicBool::new(false));
+    let dropped_during_callback_result = dropped_during_callback.clone();
+    let sentinel_index = SslContext::new_ex_index::<SniContextDropSentinel>().unwrap();
+
+    let mut server = Server::builder();
+    server.ssl_cb(move |ssl| {
+        let session_ctx = ssl.ssl_context().to_owned();
+        let mut replacement_ctx = SslContext::builder(SslMethod::tls()).unwrap();
+        replacement_ctx
+            .set_certificate_chain_file("src/ssl/test/cert.pem")
+            .unwrap();
+        replacement_ctx
+            .set_private_key_file("test/key.pem", SslFiletype::PEM)
+            .unwrap();
+        replacement_ctx.set_ex_data(
+            sentinel_index,
+            SniContextDropSentinel(context_dropped.clone()),
+        );
+        let context_dropped = context_dropped.clone();
+        let callback_called = callback_called.clone();
+        let dropped_during_callback = dropped_during_callback.clone();
+        replacement_ctx.set_servername_callback(move |ssl, _| {
+            ssl.set_ssl_context(&session_ctx).unwrap();
+            dropped_during_callback.store(context_dropped.load(Ordering::SeqCst), Ordering::SeqCst);
+            callback_called.store(true, Ordering::SeqCst);
+            Ok(())
+        });
+        let replacement_ctx = replacement_ctx.build();
+        ssl.set_ssl_context(&replacement_ctx).unwrap();
+    });
+
+    let server = server.build();
+    server.client().connect();
+
+    assert!(callback_called_result.load(Ordering::SeqCst));
+    assert!(!dropped_during_callback_result.load(Ordering::SeqCst));
+    assert!(context_dropped_result.load(Ordering::SeqCst));
 }
 
 #[test]

@@ -1191,19 +1191,15 @@ impl SslContextBuilder {
         F: Fn(&mut SslRef, &mut SslAlert) -> Result<(), SniError> + 'static + Sync + Send,
     {
         unsafe {
-            // The SNI callback is somewhat unique in that the callback associated with the original
-            // context associated with an SSL can be used even if the SSL's context has been swapped
-            // out. When that happens, we wouldn't be able to look up the callback's state in the
-            // context's ex data. Instead, pass the pointer directly as the servername arg. It's
-            // still stored in ex data to manage the lifetime.
-
+            // The SNI callback is somewhat unique in that the callback associated with the
+            // original context may be used even if the SSL's context has been swapped out.
+            // BoringSSL passes the argument associated with the context whose callback it
+            // selected, preferring the current context and falling back to the original. Pass the
+            // context as that argument so `raw_sni` can look up callback state in the selected
+            // context and retain it throughout the invocation.
             let callback_index = SslContext::cached_ex_index::<F>();
-
             self.ctx.replace_ex_data(callback_index, callback);
-            let callback = self.ctx.ex_data(callback_index).unwrap();
-
-            let arg = ptr::from_ref(callback).cast_mut().cast();
-            ffi::SSL_CTX_set_tlsext_servername_arg(self.as_ptr(), arg);
+            ffi::SSL_CTX_set_tlsext_servername_arg(self.as_ptr(), self.as_ptr().cast());
             ffi::SSL_CTX_set_tlsext_servername_callback(self.as_ptr(), Some(raw_sni::<F>));
         }
     }
