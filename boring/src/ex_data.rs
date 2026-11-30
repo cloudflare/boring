@@ -5,7 +5,7 @@ use std::marker::PhantomData;
 ///
 /// It is parameterized over the type containing the extra data as well as the
 /// type of the data in the slot.
-pub struct Index<T, U>(c_int, PhantomData<(T, U)>);
+pub struct Index<T, U>(c_int, PhantomData<fn() -> (T, U)>);
 
 impl<T, U> Copy for Index<T, U> {}
 
