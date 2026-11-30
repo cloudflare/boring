@@ -418,7 +418,14 @@ impl Asn1StringRef {
     #[corresponds(ASN1_STRING_get0_data)]
     #[must_use]
     pub fn as_slice(&self) -> &[u8] {
-        unsafe { slice::from_raw_parts(ASN1_STRING_get0_data(self.as_ptr()), self.len()) }
+        unsafe {
+            let ptr = ASN1_STRING_get0_data(self.as_ptr());
+            if ptr.is_null() {
+                return &[];
+            }
+            // SAFETY: the null case is handled above and `self` owns `len` bytes.
+            slice::from_raw_parts(ptr, self.len())
+        }
     }
 
     /// Returns the number of bytes in the string.
@@ -532,6 +539,7 @@ impl Asn1BitStringRef {
             if ptr.is_null() {
                 return &[];
             }
+            // SAFETY: the null case is handled above and `self` owns `len` bytes.
             slice::from_raw_parts(ptr, self.len())
         }
     }

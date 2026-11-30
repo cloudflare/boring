@@ -156,6 +156,7 @@ where
     };
 
     // Give the callback mutable slices into which it can write the identity and psk.
+    // SAFETY: BoringSSL passes its fixed-size, non-null PSK stack buffers.
     let identity_sl =
         unsafe { slice::from_raw_parts_mut(identity as *mut u8, max_identity_len as usize) };
     let psk_sl = unsafe { slice::from_raw_parts_mut(psk, max_psk_len as usize) };
@@ -197,6 +198,7 @@ where
     };
 
     // Give the callback mutable slices into which it can write the psk.
+    // SAFETY: BoringSSL passes its fixed-size, non-null PSK stack buffer.
     let psk_sl = unsafe { slice::from_raw_parts_mut(psk, max_psk_len as usize) };
 
     let ssl_context = ssl.ssl_context().to_owned();
@@ -282,6 +284,7 @@ where
 {
     // SAFETY: boring provides valid inputs.
     let ssl = unsafe { SslRef::from_ptr_mut(ssl) };
+    // SAFETY: BoringSSL validates that the ALPN protocol list is non-empty.
     let protos = unsafe { slice::from_raw_parts(inbuf, inlen as usize) };
     let out = unsafe { &mut *out };
     let outlen = unsafe { &mut *outlen };
@@ -412,6 +415,7 @@ where
 {
     // SAFETY: boring provides valid inputs.
     let ssl = unsafe { SslRef::from_ptr_mut(ssl) };
+    // SAFETY: BoringSSL does not invoke the callback for an empty session ID.
     let data = unsafe { slice::from_raw_parts(data, len as usize) };
     let copy = unsafe { &mut *copy };
 
@@ -461,7 +465,7 @@ pub(super) unsafe extern "C" fn raw_sign<M>(
 where
     M: PrivateKeyMethod,
 {
-    // SAFETY: boring provides valid inputs.
+    // SAFETY: BoringSSL passes a span backed by the handshake buffer.
     let input = unsafe { slice::from_raw_parts(in_, in_len) };
 
     let signature_algorithm = SslSignatureAlgorithm(signature_algorithm);
@@ -485,7 +489,7 @@ pub(super) unsafe extern "C" fn raw_decrypt<M>(
 where
     M: PrivateKeyMethod,
 {
-    // SAFETY: boring provides valid inputs.
+    // SAFETY: BoringSSL passes a span backed by the handshake buffer.
     let input = unsafe { slice::from_raw_parts(in_, in_len) };
 
     let callback = |method: &M, ssl: &mut _, output: &mut _| method.decrypt(ssl, input, output);
@@ -519,6 +523,7 @@ where
 {
     // SAFETY: boring provides valid inputs.
     let ssl = unsafe { SslRef::from_ptr_mut(ssl) };
+    // SAFETY: BoringSSL allocates this buffer from a positive private-key size.
     let output = unsafe { slice::from_raw_parts_mut(out, max_out) };
     let out_len = unsafe { &mut *out_len };
 
@@ -589,7 +594,8 @@ where
         .ex_data(SslContext::cached_ex_index::<C>())
         .expect("BUG: certificate compression missed");
 
-    let input_slice = unsafe { std::slice::from_raw_parts(input, input_len) };
+    // SAFETY: BoringSSL passes a span backed by the certificate message.
+    let input_slice = unsafe { slice::from_raw_parts(input, input_len) };
     let mut writer = CryptoByteBuilder::from_ptr(out);
     if compressor.compress(input_slice, &mut writer).is_err() {
         return 0;
@@ -624,7 +630,8 @@ where
         return 0;
     };
 
-    let input_slice = unsafe { std::slice::from_raw_parts(input, input_len) };
+    // SAFETY: BoringSSL passes a span backed by the compressed certificate message.
+    let input_slice = unsafe { slice::from_raw_parts(input, input_len) };
 
     if compressor
         .decompress(input_slice, decompression_buffer.as_writer())
@@ -676,9 +683,15 @@ impl<'a> CryptoBufferBuilder<'a> {
     fn with_capacity(capacity: usize) -> Result<CryptoBufferBuilder<'a>, ErrorStack> {
         let mut data: *mut u8 = std::ptr::null_mut();
         let buffer = unsafe { crate::cvt_p(ffi::CRYPTO_BUFFER_alloc(&mut data, capacity))? };
+        let data = if capacity == 0 {
+            &mut []
+        } else {
+            // SAFETY: a successful non-empty allocation provides `capacity` writable bytes.
+            unsafe { slice::from_raw_parts_mut(data, capacity) }
+        };
         Ok(CryptoBufferBuilder {
             buffer,
-            cursor: std::io::Cursor::new(unsafe { std::slice::from_raw_parts_mut(data, capacity) }),
+            cursor: std::io::Cursor::new(data),
         })
     }
 
