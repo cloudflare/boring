@@ -29,16 +29,13 @@ where
     let ssl_idx = X509StoreContext::ssl_idx().expect("BUG: store context ssl index missing");
     let verify_idx = SslContext::cached_ex_index::<F>();
 
-    let verify = ctx
+    let session_ctx = ctx
         .ex_data(ssl_idx)
         .expect("BUG: store context missing ssl")
-        .ssl_context()
+        .session_ctx();
+    let verify = session_ctx
         .ex_data(verify_idx)
         .expect("BUG: verify callback missing");
-
-    // SAFETY: The callback won't outlive the context it's associated with
-    // because there is no `X509StoreContextRef::ssl_mut(&mut self)` method.
-    let verify = unsafe { &*(verify as *const F) };
 
     c_int::from(verify(preverify_ok != 0, ctx))
 }
@@ -53,8 +50,8 @@ where
     let callback = |ssl: &mut SslRef| {
         let custom_verify_idx = SslContext::cached_ex_index::<F>();
 
-        let ssl_context = ssl.ssl_context().to_owned();
-        let callback = ssl_context
+        let session_ctx = ssl.session_ctx();
+        let callback = session_ctx
             .ex_data(custom_verify_idx)
             .expect("BUG: custom verify callback missing");
 
@@ -161,8 +158,8 @@ where
         unsafe { slice::from_raw_parts_mut(identity as *mut u8, max_identity_len as usize) };
     let psk_sl = unsafe { slice::from_raw_parts_mut(psk, max_psk_len as usize) };
 
-    let ssl_context = ssl.ssl_context().to_owned();
-    let callback = ssl_context
+    let session_ctx = ssl.session_ctx();
+    let callback = session_ctx
         .ex_data(SslContext::cached_ex_index::<F>())
         .expect("BUG: psk callback missing");
 
@@ -201,8 +198,8 @@ where
     // SAFETY: BoringSSL passes its fixed-size, non-null PSK stack buffer.
     let psk_sl = unsafe { slice::from_raw_parts_mut(psk, max_psk_len as usize) };
 
-    let ssl_context = ssl.ssl_context().to_owned();
-    let callback = ssl_context
+    let session_ctx = ssl.session_ctx();
+    let callback = session_ctx
         .ex_data(SslContext::cached_ex_index::<F>())
         .expect("BUG: psk callback missing");
 
@@ -252,12 +249,13 @@ where
     let ssl = unsafe { SslRef::from_ptr_mut(ssl) };
     let al = unsafe { &mut *al };
 
-    // SAFETY: We can make `callback` outlive `ssl` because it is a callback
-    // stored in the original context with which `ssl` was built. That
-    // original context is always stored as the session context in
-    // `Ssl::new` so it is always guaranteed to outlive the lifetime of
-    // this function's scope.
-    let callback = unsafe { &*(arg as *const F) };
+    // BoringSSL passes the argument associated with the context whose callback
+    // it selected. We set that argument to the context itself, which we retain
+    // in case the callback replaces it on SSL.
+    let context = unsafe { SslContextRef::from_ptr(arg.cast()) }.to_owned();
+    let callback = context
+        .ex_data(SslContext::cached_ex_index::<F>())
+        .expect("BUG: servername callback missing");
 
     let mut alert = SslAlert(*al);
 

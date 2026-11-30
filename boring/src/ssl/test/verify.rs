@@ -1,10 +1,11 @@
 use super::server::Server;
 use crate::hash::MessageDigest;
-use crate::ssl::SslVerifyMode;
+use crate::ssl::{SslContextBuilder, SslMethod, SslVerifyMode};
 use crate::x509::store::X509StoreBuilder;
-use crate::x509::X509;
+use crate::x509::{X509StoreContextRef, X509};
 use hex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 #[test]
 fn untrusted() {
@@ -125,6 +126,41 @@ fn callback() {
 
     client.connect();
     assert!(CALLED_BACK.load(Ordering::SeqCst));
+}
+
+#[test]
+fn callback_uses_initial_context_after_context_swap() {
+    let initial_called = Arc::new(AtomicBool::new(false));
+    let initial_called_result = initial_called.clone();
+    let replacement_called = Arc::new(AtomicBool::new(false));
+    let replacement_called_result = replacement_called.clone();
+
+    let server = Server::builder().build();
+    let mut client = server.client();
+    client.ctx().set_verify_callback(
+        SslVerifyMode::PEER,
+        Box::new(move |_: bool, _: &mut X509StoreContextRef| {
+            initial_called.store(true, Ordering::SeqCst);
+            true
+        }) as Box<dyn for<'a> Fn(_, &'a mut _) -> _ + Send + Sync>,
+    );
+    let mut client = client.build().builder();
+
+    let mut replacement_context = SslContextBuilder::new(SslMethod::tls()).unwrap();
+    replacement_context.set_verify_callback(
+        SslVerifyMode::PEER,
+        Box::new(move |_: bool, _: &mut X509StoreContextRef| {
+            replacement_called.store(true, Ordering::SeqCst);
+            true
+        }) as Box<dyn for<'a> Fn(_, &'a mut _) -> _ + Send + Sync>,
+    );
+    let replacement_context = replacement_context.build();
+    client.ssl().set_ssl_context(&replacement_context).unwrap();
+
+    client.connect();
+
+    assert!(initial_called_result.load(Ordering::SeqCst));
+    assert!(!replacement_called_result.load(Ordering::SeqCst));
 }
 
 #[test]
