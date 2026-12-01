@@ -22,7 +22,8 @@ impl Drop for Server {
 impl Server {
     pub fn builder() -> Builder {
         let mut ctx = SslContext::builder(SslMethod::tls()).unwrap();
-        ctx.set_certificate_chain_file("test/cert.pem").unwrap();
+        ctx.set_certificate_chain_file("src/ssl/test/cert.pem")
+            .unwrap();
         ctx.set_private_key_file("test/key.pem", SslFiletype::PEM)
             .unwrap();
 
@@ -55,8 +56,13 @@ impl Server {
     }
 
     pub fn client(&self) -> ClientBuilder {
+        let mut ctx = SslContext::builder(SslMethod::tls()).unwrap();
+        ctx.cert_store_mut()
+            .verify_param_mut()
+            .set_time(super::fixture_verify_time());
+
         ClientBuilder {
-            ctx: SslContext::builder(SslMethod::tls()).unwrap(),
+            ctx,
             addr: self.addr,
         }
     }

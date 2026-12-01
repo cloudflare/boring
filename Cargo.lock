@@ -490,6 +490,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "libc",
  "tokio",
  "tokio-boring",
  "tower",
@@ -905,6 +906,7 @@ dependencies = [
  "boring",
  "boring-sys",
  "futures",
+ "libc",
  "linked_hash_set",
  "tokio",
 ]
