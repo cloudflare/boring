@@ -251,7 +251,7 @@ fn fmt_mid_handshake_error(
 ) -> fmt::Result {
     #[cfg(feature = "rpk")]
     if s.ssl().ssl_context().is_rpk() {
-        write!(f, "{}", prefix)?;
+        write!(f, "{prefix}")?;
         return write!(f, " {}", s.error());
     }
 
