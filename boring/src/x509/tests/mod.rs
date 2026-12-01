@@ -6,6 +6,7 @@ use crate::hash::MessageDigest;
 use crate::nid::Nid;
 use crate::pkey::{PKey, Private};
 use crate::rsa::Rsa;
+use crate::ssl::test::cert_fixture;
 use crate::stack::Stack;
 use crate::x509::extension::{
     AuthorityKeyIdentifier, BasicConstraints, ExtendedKeyUsage, KeyUsage, SubjectAlternativeName,
@@ -14,7 +15,16 @@ use crate::x509::extension::{
 use crate::x509::store::X509StoreBuilder;
 use crate::x509::verify::X509CheckFlags;
 use crate::x509::{X509Extension, X509Name, X509Req, X509StoreContext, X509};
-const TEST_CERT_DIGEST: &str = "585e3a58acfd3b4e5e2825659407244ddd93539c";
+
+const TEST_CERT: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/src/ssl/test/cert.pem"
+));
+const TEST_CERT_DIGEST: &str = cert_fixture::CERT_SHA1;
+
+fn fixture_verify_time() -> libc::time_t {
+    cert_fixture::VERIFY_TIME
+}
 
 mod trusted_first;
 
@@ -35,8 +45,7 @@ fn cert_with_dns_name(dns_name: &str) -> X509 {
 
 #[test]
 fn test_cert_loading() {
-    let cert = include_bytes!("../../../test/cert.pem");
-    let cert = X509::from_pem(cert).unwrap();
+    let cert = X509::from_pem(TEST_CERT).unwrap();
     let fingerprint = cert.digest(MessageDigest::sha1()).unwrap();
 
     let hash_vec = Vec::from_hex(TEST_CERT_DIGEST).unwrap();
@@ -46,33 +55,33 @@ fn test_cert_loading() {
 
 #[test]
 fn test_debug() {
-    let cert = include_bytes!("../../../test/cert.pem");
-    let cert = X509::from_pem(cert).unwrap();
+    let cert = X509::from_pem(TEST_CERT).unwrap();
     let debugged = format!("{cert:#?}");
 
-    assert!(debugged.contains(r#"serial_number: "8771f7bdee982fa5""#));
+    assert!(debugged.contains(&format!(
+        r#"serial_number: "{}""#,
+        cert_fixture::CERT_SERIAL
+    )));
     assert!(debugged.contains(r#"signature_algorithm: sha256WithRSAEncryption"#));
     assert!(debugged.contains(r#"countryName = "AU""#));
     assert!(debugged.contains(r#"stateOrProvinceName = "Some-State""#));
-    assert!(debugged.contains(r#"not_before: Aug 12 21:37:58 2026 GMT"#));
-    assert!(debugged.contains(r#"not_after: Aug  9 21:37:58 2036 GMT"#));
+    assert!(debugged.contains(&format!("not_before: {}", cert_fixture::CERT_NOT_BEFORE)));
+    assert!(debugged.contains(&format!("not_after: {}", cert_fixture::CERT_NOT_AFTER)));
 }
 
 #[test]
 fn test_cert_issue_validity() {
-    let cert = include_bytes!("../../../test/cert.pem");
-    let cert = X509::from_pem(cert).unwrap();
+    let cert = X509::from_pem(TEST_CERT).unwrap();
     let not_before = cert.not_before().to_string();
     let not_after = cert.not_after().to_string();
 
-    assert_eq!(not_before, "Aug 12 21:37:58 2026 GMT");
-    assert_eq!(not_after, "Aug  9 21:37:58 2036 GMT");
+    assert_eq!(not_before, cert_fixture::CERT_NOT_BEFORE);
+    assert_eq!(not_after, cert_fixture::CERT_NOT_AFTER);
 }
 
 #[test]
 fn test_save_der() {
-    let cert = include_bytes!("../../../test/cert.pem");
-    let cert = X509::from_pem(cert).unwrap();
+    let cert = X509::from_pem(TEST_CERT).unwrap();
 
     let der = cert.to_der().unwrap();
     assert!(!der.is_empty());
@@ -80,8 +89,7 @@ fn test_save_der() {
 
 #[test]
 fn test_subject_read_cn() {
-    let cert = include_bytes!("../../../test/cert.pem");
-    let cert = X509::from_pem(cert).unwrap();
+    let cert = X509::from_pem(TEST_CERT).unwrap();
     let subject = cert.subject_name();
     let cn = subject.entries_by_nid(Nid::COMMONNAME).next().unwrap();
     assert_eq!(cn.data().as_slice(), b"foobar.com");
@@ -246,8 +254,7 @@ fn test_subject_key_id() {
 
 #[test]
 fn test_x509_name_print_ex() {
-    let cert = include_bytes!("../../../test/cert.pem");
-    let cert = X509::from_pem(cert).unwrap();
+    let cert = X509::from_pem(TEST_CERT).unwrap();
 
     let name_no_flags = cert
         .subject_name()
@@ -441,18 +448,17 @@ fn test_stack_from_pem() {
     assert_eq!(certs.len(), 2);
     assert_eq!(
         hex::encode(certs[0].digest(MessageDigest::sha1()).unwrap()),
-        "585e3a58acfd3b4e5e2825659407244ddd93539c"
+        cert_fixture::CERT_SHA1
     );
     assert_eq!(
         hex::encode(certs[1].digest(MessageDigest::sha1()).unwrap()),
-        "1b1ad6250902865aea72bc1e843d45b769e6c553"
+        cert_fixture::ROOT_CA_SHA1
     );
 }
 
 #[test]
 fn issued() {
-    let cert = include_bytes!("../../../test/cert.pem");
-    let cert = X509::from_pem(cert).unwrap();
+    let cert = X509::from_pem(TEST_CERT).unwrap();
     let ca = include_bytes!("../../../test/root-ca.pem");
     let ca = X509::from_pem(ca).unwrap();
 
@@ -462,18 +468,11 @@ fn issued() {
 
 #[test]
 fn signature() {
-    let cert = include_bytes!("../../../test/cert.pem");
-    let cert = X509::from_pem(cert).unwrap();
+    let cert = X509::from_pem(TEST_CERT).unwrap();
     let signature = cert.signature();
     assert_eq!(
         hex::encode(signature.as_slice()),
-        "73a2bbd9e91b011f11d18a75e247b09b3288dcc837900ee38ce36f4b8fcef2dbc201db032f5d0206e990f64\
-          e22a5445d559d91dc52797a6a9115cb2325eb79ca4a2c036ac8bb4aae54b2f0c285efc80d404b1c703e\
-          bca56ce85e3a64173853b45d243cb023e8b4fe2ae02ebf59f415938295ce41970a583f147a2f83592cd\
-          0ae639c2da9cd4f04a521b1eada862a2142774aedcc9bb7f4e5019443ba01b50174abc2373566a6e91aa\
-          8ba1e4ddffbec5d308575fa9bd160555965a718dee775568dde57808f0b45794562ab9095fe6242af85f\
-          4c2da698c8b219a3f2054b1c505a526f176ebcee4b16f0ad76b341ba0ddaad7bea1ac97076ed37041fa\
-          45d58b0c"
+        cert_fixture::CERT_SIGNATURE
     );
     let algorithm = cert.signature_algorithm();
     assert_eq!(algorithm.object().nid(), Nid::SHA256WITHRSAENCRYPTION);
@@ -483,23 +482,28 @@ fn signature() {
 #[test]
 #[allow(clippy::redundant_clone)]
 fn clone_x509() {
-    let cert = include_bytes!("../../../test/cert.pem");
-    let cert = X509::from_pem(cert).unwrap();
+    let cert = X509::from_pem(TEST_CERT).unwrap();
     drop(cert.clone());
 }
 
 #[test]
 fn test_verify_cert() {
-    let cert = include_bytes!("../../../test/cert.pem");
-    let cert = X509::from_pem(cert).unwrap();
+    let cert = X509::from_pem(TEST_CERT).unwrap();
     let ca = include_bytes!("../../../test/root-ca.pem");
     let ca = X509::from_pem(ca).unwrap();
     let chain = Stack::new().unwrap();
 
     let mut store_bldr = X509StoreBuilder::new().unwrap();
     store_bldr.add_cert(&ca).unwrap();
+    store_bldr
+        .verify_param_mut()
+        .set_time(fixture_verify_time());
     let store = store_bldr.build();
-    let empty_store = X509StoreBuilder::new().unwrap().build();
+    let empty_store = {
+        let mut builder = X509StoreBuilder::new().unwrap();
+        builder.verify_param_mut().set_time(fixture_verify_time());
+        builder.build()
+    };
 
     let mut context = X509StoreContext::new().unwrap();
     assert!(context
@@ -523,14 +527,16 @@ fn test_verify_cert() {
 
 #[test]
 fn test_verify_fails() {
-    let cert = include_bytes!("../../../test/cert.pem");
-    let cert = X509::from_pem(cert).unwrap();
+    let cert = X509::from_pem(TEST_CERT).unwrap();
     let ca = include_bytes!("../../../test/alt_name_cert.pem");
     let ca = X509::from_pem(ca).unwrap();
     let chain = Stack::new().unwrap();
 
     let mut store_bldr = X509StoreBuilder::new().unwrap();
     store_bldr.add_cert(&ca).unwrap();
+    store_bldr
+        .verify_param_mut()
+        .set_time(fixture_verify_time());
     let store = store_bldr.build();
 
     let mut context = X509StoreContext::new().unwrap();
@@ -541,8 +547,7 @@ fn test_verify_fails() {
 
 #[test]
 fn test_save_subject_der() {
-    let cert = include_bytes!("../../../test/cert.pem");
-    let cert = X509::from_pem(cert).unwrap();
+    let cert = X509::from_pem(TEST_CERT).unwrap();
 
     let der = cert.subject_name().to_der().unwrap();
     println!("der: {der:?}");
@@ -551,7 +556,7 @@ fn test_save_subject_der() {
 
 #[test]
 fn test_load_subject_der() {
-    // The subject from ../../../test/cert.pem
+    // The subject from ../../ssl/test/cert.pem
     const SUBJECT_DER: &[u8] = &[
         48, 90, 49, 11, 48, 9, 6, 3, 85, 4, 6, 19, 2, 65, 85, 49, 19, 48, 17, 6, 3, 85, 4, 8, 12,
         10, 83, 111, 109, 101, 45, 83, 116, 97, 116, 101, 49, 33, 48, 31, 6, 3, 85, 4, 10, 12, 24,

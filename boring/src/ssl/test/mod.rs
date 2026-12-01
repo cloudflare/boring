@@ -27,6 +27,7 @@ use crate::x509::{X509Name, X509};
 use super::CompliancePolicy;
 
 mod cert_compressor;
+pub(crate) mod cert_fixture;
 mod cert_verify;
 mod custom_verify;
 mod ech;
@@ -37,9 +38,20 @@ mod session_resumption;
 mod verify;
 
 static ROOT_CERT: &[u8] = include_bytes!("../../../test/root-ca.pem");
-static CERT: &[u8] = include_bytes!("../../../test/cert.pem");
+static CERT: &[u8] = include_bytes!("cert.pem");
 static KEY: &[u8] = include_bytes!("../../../test/key.pem");
-const TEST_CERT_DIGEST: &str = "585e3a58acfd3b4e5e2825659407244ddd93539c";
+const TEST_CERT_DIGEST: &str = cert_fixture::CERT_SHA1;
+
+fn fixture_verify_time() -> libc::time_t {
+    cert_fixture::VERIFY_TIME
+}
+
+fn fixture_verify_store() -> X509StoreBuilder {
+    let mut store = X509StoreBuilder::new().unwrap();
+    store.add_cert(X509::from_pem(ROOT_CERT).unwrap()).unwrap();
+    store.verify_param_mut().set_time(fixture_verify_time());
+    store
+}
 
 fn malformed_certificate_der() -> Vec<u8> {
     const MALFORMED_TIME: &[u8] = b"250231000000Z";
@@ -155,7 +167,7 @@ fn test_connect_with_srtp_ctx() {
         let mut ctx = SslContext::builder(SslMethod::dtls()).unwrap();
         ctx.set_tlsext_use_srtp("SRTP_AES128_CM_SHA1_80:SRTP_AES128_CM_SHA1_32")
             .unwrap();
-        ctx.set_certificate_file(Path::new("test/cert.pem"), SslFiletype::PEM)
+        ctx.set_certificate_file(Path::new("src/ssl/test/cert.pem"), SslFiletype::PEM)
             .unwrap();
         ctx.set_private_key_file(Path::new("test/key.pem"), SslFiletype::PEM)
             .unwrap();
@@ -211,7 +223,7 @@ fn test_connect_with_srtp_ssl() {
     let guard = thread::spawn(move || {
         let stream = listener.accept().unwrap().0;
         let mut ctx = SslContext::builder(SslMethod::dtls()).unwrap();
-        ctx.set_certificate_file(Path::new("test/cert.pem"), SslFiletype::PEM)
+        ctx.set_certificate_file(Path::new("src/ssl/test/cert.pem"), SslFiletype::PEM)
             .unwrap();
         ctx.set_private_key_file(Path::new("test/key.pem"), SslFiletype::PEM)
             .unwrap();
@@ -278,7 +290,7 @@ fn test_dtls_1_3_version() {
     let guard = thread::spawn(move || {
         let stream = listener.accept().unwrap().0;
         let mut ctx = SslContext::builder(SslMethod::dtls()).unwrap();
-        ctx.set_certificate_file(Path::new("test/cert.pem"), SslFiletype::PEM)
+        ctx.set_certificate_file(Path::new("src/ssl/test/cert.pem"), SslFiletype::PEM)
             .unwrap();
         ctx.set_private_key_file(Path::new("test/key.pem"), SslFiletype::PEM)
             .unwrap();
@@ -423,7 +435,7 @@ fn test_select_cert_last_setter_wins() {
 fn test_mutable_store() {
     #![allow(deprecated)]
 
-    let cert = include_bytes!("../../../test/cert.pem");
+    let cert = include_bytes!("cert.pem");
     let cert = X509::from_pem(cert).unwrap();
     let cert2 = include_bytes!("../../../test/root-ca.pem");
     let cert2 = X509::from_pem(cert2).unwrap();
@@ -862,6 +874,10 @@ fn connector_valid_hostname() {
 
     let mut connector = SslConnector::builder(SslMethod::tls()).unwrap();
     connector.set_ca_file("test/root-ca.pem").unwrap();
+    connector
+        .cert_store_mut()
+        .verify_param_mut()
+        .set_time(fixture_verify_time());
 
     let s = server.connect_tcp();
     let mut s = connector.build().connect("foobar.com", s).unwrap();
@@ -876,6 +892,10 @@ fn connector_invalid_hostname() {
 
     let mut connector = SslConnector::builder(SslMethod::tls()).unwrap();
     connector.set_ca_file("test/root-ca.pem").unwrap();
+    connector
+        .cert_store_mut()
+        .verify_param_mut()
+        .set_time(fixture_verify_time());
 
     let s = server.connect_tcp();
     connector.build().connect("bogus.com", s).unwrap_err();
@@ -887,6 +907,10 @@ fn connector_invalid_no_hostname_verification() {
 
     let mut connector = SslConnector::builder(SslMethod::tls()).unwrap();
     connector.set_ca_file("test/root-ca.pem").unwrap();
+    connector
+        .cert_store_mut()
+        .verify_param_mut()
+        .set_time(fixture_verify_time());
 
     let s = server.connect_tcp();
     let mut s = connector
@@ -953,6 +977,10 @@ fn test_mozilla_server(new: fn(SslMethod) -> Result<SslAcceptorBuilder, ErrorSta
 
     let mut connector = SslConnector::builder(SslMethod::tls()).unwrap();
     connector.set_ca_file("test/root-ca.pem").unwrap();
+    connector
+        .cert_store_mut()
+        .verify_param_mut()
+        .set_time(fixture_verify_time());
     let connector = connector.build();
 
     let stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
@@ -1021,7 +1049,7 @@ fn keying_export() {
     let guard = thread::spawn(move || {
         let stream = listener.accept().unwrap().0;
         let mut ctx = SslContext::builder(SslMethod::tls()).unwrap();
-        ctx.set_certificate_file(Path::new("test/cert.pem"), SslFiletype::PEM)
+        ctx.set_certificate_file(Path::new("src/ssl/test/cert.pem"), SslFiletype::PEM)
             .unwrap();
         ctx.set_private_key_file(Path::new("test/key.pem"), SslFiletype::PEM)
             .unwrap();
@@ -1430,8 +1458,7 @@ fn peer_signature_algorithm_mtls_server_sees_client() {
 
     let mut server_builder = Server::builder();
     {
-        let mut store = X509StoreBuilder::new().unwrap();
-        store.add_cert(X509::from_pem(ROOT_CERT).unwrap()).unwrap();
+        let store = fixture_verify_store();
         server_builder
             .ctx()
             .set_verify_cert_store(store.build())
@@ -1454,7 +1481,7 @@ fn peer_signature_algorithm_mtls_server_sees_client() {
     let mut client_builder = server.client_with_root_ca();
     client_builder
         .ctx()
-        .set_certificate_chain_file("test/cert.pem")
+        .set_certificate_chain_file("src/ssl/test/cert.pem")
         .unwrap();
     client_builder
         .ctx()
@@ -1515,8 +1542,7 @@ fn signature_algorithm_used_mtls_client() {
     // Client side mTLS: capture the sig scheme the client used in CertificateVerify.
     let mut server_builder = Server::builder();
     {
-        let mut store = X509StoreBuilder::new().unwrap();
-        store.add_cert(X509::from_pem(ROOT_CERT).unwrap()).unwrap();
+        let store = fixture_verify_store();
         server_builder
             .ctx()
             .set_verify_cert_store(store.build())
@@ -1531,7 +1557,7 @@ fn signature_algorithm_used_mtls_client() {
     let mut client_builder = server.client_with_root_ca();
     client_builder
         .ctx()
-        .set_certificate_chain_file("test/cert.pem")
+        .set_certificate_chain_file("src/ssl/test/cert.pem")
         .unwrap();
     client_builder
         .ctx()

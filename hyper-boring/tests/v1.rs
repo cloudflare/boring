@@ -13,6 +13,10 @@ use std::sync::Arc;
 use std::{io, iter};
 use tokio::net::TcpListener;
 
+mod common;
+
+use common::cert_fixture;
+
 #[tokio::test]
 async fn google() {
     let ssl = HttpsConnector::new().unwrap();
@@ -74,6 +78,9 @@ async fn localhost() {
     let mut ssl = SslConnector::builder(SslMethod::tls()).unwrap();
 
     ssl.set_ca_file("tests/test/root-ca.pem").unwrap();
+    ssl.cert_store_mut()
+        .verify_param_mut()
+        .set_time(cert_fixture::VERIFY_TIME);
 
     use std::fs::File;
     use std::io::Write;
@@ -155,6 +162,9 @@ async fn alpn_h2() {
     let mut ssl = SslConnector::builder(SslMethod::tls()).unwrap();
 
     ssl.set_ca_file("tests/test/root-ca.pem").unwrap();
+    ssl.cert_store_mut()
+        .verify_param_mut()
+        .set_time(cert_fixture::VERIFY_TIME);
 
     let mut ssl = HttpsConnector::with_connector(connector, ssl).unwrap();
 

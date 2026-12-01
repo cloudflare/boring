@@ -11,6 +11,8 @@ use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_boring::{HandshakeError, SslStream};
 
+mod cert_fixture;
+
 pub(crate) fn create_server(
     setup: impl FnOnce(&mut SslAcceptorBuilder),
 ) -> (
@@ -72,10 +74,18 @@ pub(crate) fn create_connector(
     setup: impl FnOnce(&mut SslConnectorBuilder) -> Result<(), ErrorStack>,
 ) -> SslConnector {
     let mut connector = SslConnector::builder(SslMethod::tls()).unwrap();
+    set_fixture_verify_time(&mut connector);
 
     setup(&mut connector).unwrap();
 
     connector.build()
+}
+
+pub(crate) fn set_fixture_verify_time(connector: &mut SslConnectorBuilder) {
+    connector
+        .cert_store_mut()
+        .verify_param_mut()
+        .set_time(cert_fixture::VERIFY_TIME);
 }
 
 pub(crate) async fn with_trivial_client_server_exchange(

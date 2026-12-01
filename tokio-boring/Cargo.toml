@@ -43,5 +43,6 @@ tokio = { workspace = true, features = ["time"] }
 
 [dev-dependencies]
 futures = { workspace = true }
+libc = { workspace = true }
 tokio = { workspace = true, features = [ "full" ] }
 anyhow = { workspace = true }

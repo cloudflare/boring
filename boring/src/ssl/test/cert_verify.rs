@@ -61,8 +61,8 @@ fn callback_receives_correct_certificate() {
     // but client doesn't load the root as trusted.
     // So we expect an error.
     let mut client = server.client();
-    let leaf_sha1 = "585e3a58acfd3b4e5e2825659407244ddd93539c";
-    let root_sha1 = "1b1ad6250902865aea72bc1e843d45b769e6c553";
+    let leaf_sha1 = super::cert_fixture::CERT_SHA1;
+    let root_sha1 = super::cert_fixture::ROOT_CA_SHA1;
     client.ctx().set_verify(SslVerifyMode::PEER);
     client.ctx().set_cert_verify_callback(move |x509| {
         assert!(!x509.verify_cert().unwrap());
@@ -110,8 +110,8 @@ fn callback_receives_correct_certificate() {
 fn callback_receives_correct_chain() {
     let server = Server::builder().build();
     let mut client = server.client_with_root_ca();
-    let leaf_sha1 = "585e3a58acfd3b4e5e2825659407244ddd93539c";
-    let root_sha1 = "1b1ad6250902865aea72bc1e843d45b769e6c553";
+    let leaf_sha1 = super::cert_fixture::CERT_SHA1;
+    let root_sha1 = super::cert_fixture::ROOT_CA_SHA1;
     client.ctx().set_verify(SslVerifyMode::PEER);
     client.ctx().set_cert_verify_callback(move |x509| {
         assert!(x509.verify_cert().unwrap());

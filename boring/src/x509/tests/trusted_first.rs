@@ -45,6 +45,9 @@ fn verify(
         for cert in trusted {
             builder.add_cert(cert).unwrap();
         }
+        builder
+            .verify_param_mut()
+            .set_time(super::fixture_verify_time());
 
         builder.build()
     };
@@ -63,6 +66,8 @@ fn verify(
 
     store_ctx
         .init(&trusted, cert, &untrusted, |ctx| {
+            ctx.verify_param_mut()
+                .set_time(super::fixture_verify_time());
             configure(ctx.verify_param_mut());
             ctx.verify_cert().unwrap();
 

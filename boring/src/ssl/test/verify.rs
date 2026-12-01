@@ -1,8 +1,6 @@
 use super::server::Server;
 use crate::hash::MessageDigest;
 use crate::ssl::{SslFiletype, SslOptions, SslVerifyMode, SslVersion};
-use crate::x509::store::X509StoreBuilder;
-use crate::x509::X509;
 use hex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -30,9 +28,7 @@ fn trusted() {
 fn trusted_with_set_cert() {
     let server = Server::builder().build();
 
-    let mut store = X509StoreBuilder::new().unwrap();
-    let x509 = X509::from_pem(super::ROOT_CERT).unwrap();
-    store.add_cert(&x509).unwrap();
+    let store = super::fixture_verify_store();
 
     let mut client = server.client();
     client.ctx().set_verify(SslVerifyMode::PEER);

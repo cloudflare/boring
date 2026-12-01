@@ -7,7 +7,7 @@ use tokio_boring::client::{AsTarget, Connector, Target};
 
 mod common;
 
-use self::common::{create_acceptor, create_listener};
+use self::common::{create_acceptor, create_listener, set_fixture_verify_time};
 
 struct TestTarget {
     peer_name: String,
@@ -35,6 +35,7 @@ async fn resumes_sessions_and_isolates_targets_and_partitions() {
     };
 
     let mut builder = boring::ssl::SslConnector::builder(SslMethod::tls()).unwrap();
+    set_fixture_verify_time(&mut builder);
     builder.set_ca_file("tests/cert.pem").unwrap();
     let mut connector = Connector::<TestTarget, (&'static str, u8)>::new(builder).unwrap();
     connector.on_config({
@@ -131,6 +132,7 @@ async fn zero_capacity_disables_session_caching() {
     };
 
     let mut builder = boring::ssl::SslConnector::builder(SslMethod::tls()).unwrap();
+    set_fixture_verify_time(&mut builder);
     builder.set_ca_file("tests/cert.pem").unwrap();
     let connector = Connector::<Target<'static>>::with_session_cache_capacity(builder, 0).unwrap();
 
