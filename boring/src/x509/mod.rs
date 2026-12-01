@@ -219,6 +219,8 @@ impl X509StoreContextRef {
         cert_chain: Stack<X509>,
     ) -> Result<(), ErrorStack> {
         unsafe {
+            ffi::X509_STORE_CTX_cleanup(self.as_ptr());
+
             if let Err(e) = cvt(ffi::X509_STORE_CTX_init(
                 self.as_ptr(),
                 trust.as_ptr(),
