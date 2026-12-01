@@ -79,12 +79,22 @@ if [[ "${current_branch}" != "master" && "${current_branch}" != "v4.x" ]]; then
   echo "Run this script against master or v4.x, not ${current_branch}." >&2
   exit 1
 fi
-if [[ "${current_branch}" == "v4.x" && "${release_target}" == "major" ]]; then
-  echo "A major release cannot be prepared from v4.x." >&2
-  exit 1
+if [[ "${current_branch}" == "v4.x" ]]; then
+  if [[ "${release_target}" == "major" ]]; then
+    echo "A major release cannot be prepared from v4.x." >&2
+    exit 1
+  fi
+  if [[ "${release_target}" =~ ^v?([0-9]+)\. && "${BASH_REMATCH[1]}" != "4" ]]; then
+    echo "An explicit v4.x release version must have major version 4, not ${release_target}." >&2
+    exit 1
+  fi
 fi
 if [[ -n "$(git status --porcelain=v1)" ]]; then
   echo "The worktree must be clean before preparing a release." >&2
+  exit 1
+fi
+if [[ ! -f Cargo.lock ]] || ! git ls-files --error-unmatch Cargo.lock >/dev/null 2>&1; then
+  echo "Cargo.lock must be present and tracked before preparing a release." >&2
   exit 1
 fi
 
@@ -157,7 +167,7 @@ if ! version="$(workspace_version)" || [[ -z "${version}" ]]; then
   exit 1
 fi
 if [[ "${current_branch}" == "v4.x" && "${version}" != 4.* ]]; then
-  echo "A v4.x release must have major version 4, not ${version}." >&2
+  echo "A v4.x release must have major version 4, not ${version}; inspect ${temporary_branch} before retrying." >&2
   exit 1
 fi
 

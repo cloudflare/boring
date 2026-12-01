@@ -483,7 +483,7 @@ jobs:
           body="$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" --jq .body)"
           body="$(printf '%s\n' "${body}" | sed -E 's/^Status: (Incomplete|Publishing)$/Status: Published/')"
           make_latest=false
-          if [[ "${IS_PRERELEASE}" == "false" ]]; then
+          if [[ "${IS_PRERELEASE}" == "false" && "${TARGET_BRANCH}" == "master" ]]; then
             make_latest=true
             latest_error="${RUNNER_TEMP}/latest-release-error"
             if ! latest_release="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" 2>"${latest_error}")"; then
