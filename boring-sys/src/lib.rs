@@ -20,7 +20,10 @@ use std::os::raw::{c_char, c_int, c_uint, c_ulong};
     clippy::derive_partial_eq_without_eq,
     clippy::ptr_offset_with_cast,
     unpredictable_function_pointer_comparisons, // TODO: remove Eq/PartialEq in v5
-    dead_code
+    dead_code,
+    unknown_lints,
+    unnecessary_transmutes,
+    suspicious_runtime_symbol_definitions
 )]
 mod generated {
     include!(concat!(env!("OUT_DIR"), "/bindings.rs"));
