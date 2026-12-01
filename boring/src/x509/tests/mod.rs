@@ -474,6 +474,55 @@ fn test_verify_cert() {
 }
 
 #[test]
+fn reset_with_context_data_cleans_up_previous_state() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    struct TrackDrop(Arc<AtomicUsize>);
+
+    impl Drop for TrackDrop {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    let cert = X509::from_pem(include_bytes!("../../../test/cert.pem")).unwrap();
+    let drops = Arc::new(AtomicUsize::new(0));
+    let index = X509StoreContext::new_ex_index().unwrap();
+    let mut context = X509StoreContext::new().unwrap();
+
+    context
+        .reset_with_context_data(
+            X509StoreBuilder::new().unwrap().build(),
+            cert.clone(),
+            Stack::new().unwrap(),
+        )
+        .unwrap();
+    context.set_ex_data(index, TrackDrop(Arc::clone(&drops)));
+
+    context
+        .reset_with_context_data(
+            X509StoreBuilder::new().unwrap().build(),
+            cert.clone(),
+            Stack::new().unwrap(),
+        )
+        .unwrap();
+    assert_eq!(drops.load(Ordering::Relaxed), 1);
+    assert!(context.ex_data(index).is_none());
+
+    context.set_ex_data(index, TrackDrop(Arc::clone(&drops)));
+    context
+        .reset_with_context_data(
+            X509StoreBuilder::new().unwrap().build(),
+            cert,
+            Stack::new().unwrap(),
+        )
+        .unwrap();
+    assert_eq!(drops.load(Ordering::Relaxed), 2);
+    assert!(context.ex_data(index).is_none());
+}
+
+#[test]
 fn test_verify_fails() {
     let cert = include_bytes!("../../../test/cert.pem");
     let cert = X509::from_pem(cert).unwrap();
