@@ -5,6 +5,14 @@ permissions: {}
 on:
   workflow_dispatch:
     inputs:
+      target_branch:
+        description: "Branch containing the merged release PR"
+        required: true
+        default: master
+        type: choice
+        options:
+          - master
+          - v4.x
       pr_number:
         description: "Merged release PR number (write access required to run)"
         required: true
@@ -35,6 +43,7 @@ jobs:
       expected_version: ${{ steps.release-pr.outputs.expected_version }}
     env:
       EXPECTED_VERSION: ${{ inputs.expected_version }}
+      TARGET_BRANCH: ${{ inputs.target_branch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -54,6 +63,10 @@ jobs:
             echo "Release workflow must be run from the master branch, not ${GITHUB_REF}." >&2
             exit 1
           fi
+          if [[ "${TARGET_BRANCH}" != "master" && "${TARGET_BRANCH}" != "v4.x" ]]; then
+            echo "Target branch must be master or v4.x, not ${TARGET_BRANCH}." >&2
+            exit 1
+          fi
 
           if [[ ! "${PR_NUMBER}" =~ ^[1-9][0-9]*$ ]]; then
             echo "PR number must be a positive integer." >&2
@@ -63,6 +76,10 @@ jobs:
           EXPECTED_VERSION="${EXPECTED_VERSION#v}"
           if [[ ! "${EXPECTED_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
             echo "Expected version must be a valid semver version." >&2
+            exit 1
+          fi
+          if [[ "${TARGET_BRANCH}" == "v4.x" && "${EXPECTED_VERSION}" != 4.* ]]; then
+            echo "Expected version for v4.x must have major version 4." >&2
             exit 1
           fi
           version_without_build="${EXPECTED_VERSION%%+*}"
@@ -81,8 +98,8 @@ jobs:
             echo "PR #${PR_NUMBER} is not merged." >&2
             exit 1
           fi
-          if [[ "${base_ref}" != "master" ]]; then
-            echo "PR #${PR_NUMBER} targets ${base_ref}, not master." >&2
+          if [[ "${base_ref}" != "${TARGET_BRANCH}" ]]; then
+            echo "PR #${PR_NUMBER} targets ${base_ref}, not ${TARGET_BRANCH}." >&2
             exit 1
           fi
           if [[ -z "${merge_commit_sha}" ]]; then
@@ -98,10 +115,10 @@ jobs:
             exit 1
           fi
 
-          git fetch --no-tags origin +refs/heads/master:refs/remotes/origin/master "${merge_commit_sha}"
-          master_sha="$(git rev-parse refs/remotes/origin/master)"
-          if ! git merge-base --is-ancestor "${merge_commit_sha}" "${master_sha}"; then
-            echo "PR #${PR_NUMBER}'s merge commit is not reachable from master." >&2
+          git fetch --no-tags origin "+refs/heads/${TARGET_BRANCH}:refs/remotes/origin/${TARGET_BRANCH}" "${merge_commit_sha}"
+          target_branch_sha="$(git rev-parse "refs/remotes/origin/${TARGET_BRANCH}")"
+          if ! git merge-base --is-ancestor "${merge_commit_sha}" "${target_branch_sha}"; then
+            echo "PR #${PR_NUMBER}'s merge commit is not reachable from ${TARGET_BRANCH}." >&2
             exit 1
           fi
 
@@ -141,14 +158,14 @@ jobs:
           echo "EXPECTED_VERSION=${EXPECTED_VERSION}" >>"${GITHUB_ENV}"
           echo "expected_version=${EXPECTED_VERSION}" >>"${GITHUB_OUTPUT}"
 
-      - name: Verify master and crate versions
+      - name: Verify target branch and crate versions
         env:
           EXPECTED_VERSION: ${{ steps.release-pr.outputs.expected_version }}
         run: |
-          git fetch --no-tags origin +refs/heads/master:refs/remotes/origin/master "${MERGE_COMMIT_SHA}"
-          master_sha="$(git rev-parse refs/remotes/origin/master)"
-          if ! git merge-base --is-ancestor "${MERGE_COMMIT_SHA}" "${master_sha}"; then
-            echo "The merged release commit is no longer reachable from master." >&2
+          git fetch --no-tags origin "+refs/heads/${TARGET_BRANCH}:refs/remotes/origin/${TARGET_BRANCH}" "${MERGE_COMMIT_SHA}"
+          target_branch_sha="$(git rev-parse "refs/remotes/origin/${TARGET_BRANCH}")"
+          if ! git merge-base --is-ancestor "${MERGE_COMMIT_SHA}" "${target_branch_sha}"; then
+            echo "The merged release commit is no longer reachable from ${TARGET_BRANCH}." >&2
             exit 1
           fi
           git checkout --detach "${MERGE_COMMIT_SHA}"
@@ -199,6 +216,7 @@ jobs:
       MERGE_COMMIT_SHA: ${{ needs.validate.outputs.merge_commit_sha }}
       EXPECTED_VERSION: ${{ needs.validate.outputs.expected_version }}
       IS_PRERELEASE: ${{ needs.validate.outputs.is_prerelease }}
+      TARGET_BRANCH: ${{ inputs.target_branch }}
       CRATES_IO_USER_AGENT: cloudflare-boring-release/1.0 (https://github.com/cloudflare/boring)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -208,12 +226,12 @@ jobs:
           submodules: "recursive"
           persist-credentials: false
 
-      - name: Verify release commit is still on master
+      - name: Verify release commit is still on target branch
         run: |
-          git fetch --no-tags origin +refs/heads/master:refs/remotes/origin/master "${MERGE_COMMIT_SHA}"
-          master_sha="$(git rev-parse refs/remotes/origin/master)"
-          if ! git merge-base --is-ancestor "${MERGE_COMMIT_SHA}" "${master_sha}"; then
-            echo "The merged release commit is no longer reachable from master." >&2
+          git fetch --no-tags origin "+refs/heads/${TARGET_BRANCH}:refs/remotes/origin/${TARGET_BRANCH}" "${MERGE_COMMIT_SHA}"
+          target_branch_sha="$(git rev-parse "refs/remotes/origin/${TARGET_BRANCH}")"
+          if ! git merge-base --is-ancestor "${MERGE_COMMIT_SHA}" "${target_branch_sha}"; then
+            echo "The merged release commit is no longer reachable from ${TARGET_BRANCH}." >&2
             exit 1
           fi
 
@@ -223,10 +241,10 @@ jobs:
           PR_NUMBER: ${{ inputs.pr_number }}
         run: |
           release_tag="v${EXPECTED_VERSION}"
-          git fetch --no-tags origin +refs/heads/master:refs/remotes/origin/master "${MERGE_COMMIT_SHA}"
-          master_sha="$(git rev-parse refs/remotes/origin/master)"
-          if ! git merge-base --is-ancestor "${MERGE_COMMIT_SHA}" "${master_sha}"; then
-            echo "The merged release commit is no longer reachable from master." >&2
+          git fetch --no-tags origin "+refs/heads/${TARGET_BRANCH}:refs/remotes/origin/${TARGET_BRANCH}" "${MERGE_COMMIT_SHA}"
+          target_branch_sha="$(git rev-parse "refs/remotes/origin/${TARGET_BRANCH}")"
+          if ! git merge-base --is-ancestor "${MERGE_COMMIT_SHA}" "${target_branch_sha}"; then
+            echo "The merged release commit is no longer reachable from ${TARGET_BRANCH}." >&2
             exit 1
           fi
 

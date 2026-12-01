@@ -3,19 +3,57 @@
 set -euo pipefail
 
 offline=0
-if [[ "${1:-}" == "--offline" ]]; then
-  offline=1
-  shift
-fi
+worktree=""
+while [[ "$#" -gt 0 ]]; do
+  case "$1" in
+    --offline)
+      offline=1
+      shift
+      ;;
+    --worktree)
+      if [[ "$#" -lt 2 ]]; then
+        echo "--worktree requires a path." >&2
+        exit 2
+      fi
+      worktree="$2"
+      shift 2
+      ;;
+    --)
+      shift
+      break
+      ;;
+    -*)
+      echo "Unknown option: $1" >&2
+      exit 2
+      ;;
+    *)
+      break
+      ;;
+  esac
+done
 
 if [[ "$#" -ne 1 ]]; then
-  echo "Usage: scripts/release.sh [--offline] <LEVEL|VERSION>" >&2
+  echo "Usage: scripts/release.sh [--offline] [--worktree PATH] <LEVEL|VERSION>" >&2
   exit 2
 fi
 
 release_target="$1"
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-workspace_root="$(cd -- "${script_dir}/.." && pwd)"
+script_workspace_root="$(cd -- "${script_dir}/.." && pwd)"
+if [[ -z "${worktree}" ]]; then
+  worktree="${script_workspace_root}"
+fi
+if ! workspace_root="$(cd -- "${worktree}" && git rev-parse --show-toplevel)"; then
+  echo "Worktree path is not in a Git worktree: ${worktree}" >&2
+  exit 1
+fi
+
+script_common_dir="$(cd -- "${script_workspace_root}" && cd -- "$(git rev-parse --git-common-dir)" && pwd -P)"
+workspace_common_dir="$(cd -- "${workspace_root}" && cd -- "$(git rev-parse --git-common-dir)" && pwd -P)"
+if [[ "${workspace_common_dir}" != "${script_common_dir}" ]]; then
+  echo "Worktree path does not belong to this repository: ${worktree}" >&2
+  exit 1
+fi
 cd "${workspace_root}"
 
 for command in cargo git git-cliff; do
@@ -37,8 +75,12 @@ workspace_version() {
 }
 
 current_branch="$(git symbolic-ref --quiet --short HEAD)"
-if [[ "${current_branch}" != "master" ]]; then
-  echo "Run this script from master, not ${current_branch}." >&2
+if [[ "${current_branch}" != "master" && "${current_branch}" != "v4.x" ]]; then
+  echo "Run this script against master or v4.x, not ${current_branch}." >&2
+  exit 1
+fi
+if [[ "${current_branch}" == "v4.x" && "${release_target}" == "major" ]]; then
+  echo "A major release cannot be prepared from v4.x." >&2
   exit 1
 fi
 if [[ -n "$(git status --porcelain=v1)" ]]; then
@@ -62,13 +104,13 @@ if (( ! offline )); then
     echo "Could not read the canonical repository URL from Cargo.toml." >&2
     exit 1
   fi
-  if ! git fetch --no-tags "${repository_url}" refs/heads/master; then
-    echo "Could not fetch canonical master from ${repository_url}." >&2
+  if ! git fetch --no-tags "${repository_url}" "refs/heads/${current_branch}"; then
+    echo "Could not fetch canonical ${current_branch} from ${repository_url}." >&2
     exit 1
   fi
   base_commit="$(git rev-parse FETCH_HEAD)"
   if [[ "$(git rev-parse HEAD)" != "${base_commit}" ]]; then
-    echo "Local master must match canonical master at ${repository_url}." >&2
+    echo "Local ${current_branch} must match canonical ${current_branch} at ${repository_url}." >&2
     exit 1
   fi
   if ! git fetch --no-tags "${repository_url}" \
@@ -112,6 +154,10 @@ cargo metadata --locked --offline --format-version 1 >/dev/null
 
 if ! version="$(workspace_version)" || [[ -z "${version}" ]]; then
   echo "Could not read the released workspace version." >&2
+  exit 1
+fi
+if [[ "${current_branch}" == "v4.x" && "${version}" != 4.* ]]; then
+  echo "A v4.x release must have major version 4, not ${version}." >&2
   exit 1
 fi
 
@@ -168,7 +214,7 @@ done
 if (( offline )); then
   preparation_summary="without network access"
 else
-  preparation_summary="from canonical master"
+  preparation_summary="from canonical ${current_branch}"
 fi
 
 cat <<EOF
@@ -176,5 +222,5 @@ Prepared ${release_branch} ${preparation_summary}. Inspect the release commit,
 then publish the branch and open its PR manually:
 
   git push --set-upstream origin ${release_branch}
-  gh pr create --base master --head ${release_branch} --title "Release ${version}" --body ""
+  gh pr create --base ${current_branch} --head ${release_branch} --title "Release ${version}" --body ""
 EOF
