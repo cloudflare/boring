@@ -10,7 +10,7 @@ First, add this to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-tokio-boring = "1.0.0"
+tokio-boring = "4.22.0"
 ```
 
 Then, use either `accept` or `connect` as appropriate.
