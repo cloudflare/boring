@@ -11,7 +11,7 @@ use std::thread;
 use crate::asn1::Asn1StringRef;
 use crate::error::ErrorStack;
 use crate::hash::MessageDigest;
-use crate::pkey::PKey;
+use crate::pkey::{Id, PKey};
 use crate::srtp::SrtpProfileId;
 use crate::ssl::test::server::Server;
 use crate::ssl::{
@@ -1429,6 +1429,23 @@ fn ex_data_drop() {
     drop(ctx2);
     assert_eq!(102, d1.load(Relaxed));
     assert_eq!(202, d2.load(Relaxed));
+}
+
+#[test]
+fn signature_algorithm_key_type() {
+    assert_eq!(
+        SslSignatureAlgorithm::ML_DSA_44.key_type(),
+        Some(Id::ML_DSA_44)
+    );
+    assert_eq!(
+        SslSignatureAlgorithm::ML_DSA_65.key_type(),
+        Some(Id::ML_DSA_65)
+    );
+    assert_eq!(
+        SslSignatureAlgorithm::ML_DSA_87.key_type(),
+        Some(Id::ML_DSA_87)
+    );
+    assert_eq!(SslSignatureAlgorithm::from(u16::MAX).key_type(), None);
 }
 
 #[test]
