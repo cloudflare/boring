@@ -85,7 +85,7 @@ use crate::hmac::HmacCtxRef;
 use crate::nid::Nid;
 #[cfg(feature = "rpk")]
 use crate::pkey::Public;
-use crate::pkey::{HasPrivate, PKeyRef, Params, Private};
+use crate::pkey::{HasPrivate, Id, PKeyRef, Params, Private};
 use crate::srtp::{SrtpProtectionProfile, SrtpProtectionProfileRef};
 use crate::ssl::bio::BioMethod;
 use crate::ssl::callbacks::*;
@@ -798,6 +798,18 @@ impl SslSignatureAlgorithm {
             } else {
                 CStr::from_ptr(ptr).to_str().ok()
             }
+        }
+    }
+
+    /// Returns the key type associated with this signature algorithm, or `None` if unknown.
+    #[corresponds(SSL_get_signature_algorithm_key_type)]
+    #[must_use]
+    pub fn key_type(&self) -> Option<Id> {
+        let key_type = unsafe { ffi::SSL_get_signature_algorithm_key_type(self.0) };
+        if key_type == ffi::EVP_PKEY_NONE {
+            None
+        } else {
+            Some(Id::from_raw(key_type))
         }
     }
 }

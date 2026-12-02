@@ -88,6 +88,12 @@ impl Id {
     pub const X25519: Id = Id(ffi::EVP_PKEY_X25519);
     pub const X448: Id = Id(ffi::EVP_PKEY_X448);
     pub const HKDF: Id = Id(ffi::EVP_PKEY_HKDF);
+    pub const ML_DSA_44: Id = Id(ffi::EVP_PKEY_ML_DSA_44);
+    pub const ML_DSA_65: Id = Id(ffi::EVP_PKEY_ML_DSA_65);
+    pub const ML_DSA_87: Id = Id(ffi::EVP_PKEY_ML_DSA_87);
+    pub const ML_KEM_768: Id = Id(ffi::EVP_PKEY_ML_KEM_768);
+    pub const ML_KEM_1024: Id = Id(ffi::EVP_PKEY_ML_KEM_1024);
+    pub const XWING: Id = Id(ffi::EVP_PKEY_XWING);
 
     /// Creates a `Id` from an integer representation.
     #[must_use]
