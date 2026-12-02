@@ -3051,6 +3051,13 @@ impl fmt::Debug for SslRef {
 }
 
 impl SslRef {
+    pub(crate) fn session_ctx(&self) -> SslContext {
+        self.ex_data(*SESSION_CTX_INDEX)
+            .map(|ctx| &**ctx)
+            .unwrap_or_else(|| self.ssl_context())
+            .to_owned()
+    }
+
     fn get_raw_rbio(&self) -> *mut ffi::BIO {
         unsafe { ffi::SSL_get_rbio(self.as_ptr()) }
     }
@@ -3653,7 +3660,21 @@ impl SslRef {
             "X.509 certificate support in old and new contexts doesn't match",
         );
 
-        unsafe { cvt_p(ffi::SSL_set_SSL_CTX(self.as_ptr(), ctx.as_ptr())).map(|_| ()) }
+        let session_ctx = if self.ex_data(*SESSION_CTX_INDEX).is_none() {
+            Some(self.ssl_context().to_owned())
+        } else {
+            None
+        };
+
+        unsafe {
+            cvt_p(ffi::SSL_set_SSL_CTX(self.as_ptr(), ctx.as_ptr()))?;
+        }
+
+        if let Some(session_ctx) = session_ctx {
+            self.set_ex_data(*SESSION_CTX_INDEX, session_ctx);
+        }
+
+        Ok(())
     }
 
     /// Returns the context corresponding to the current connection.
