@@ -842,25 +842,25 @@ impl BigNum {
     /// Creates a `BigNum` from a decimal string.
     #[corresponds(BN_dec2bn)]
     pub fn from_dec_str(s: &str) -> Result<BigNum, ErrorStack> {
-        unsafe {
-            ffi::init();
-            let c_str = CString::new(s.as_bytes()).map_err(ErrorStack::internal_error)?;
-            let mut bn = ptr::null_mut();
-            cvt(ffi::BN_dec2bn(&mut bn, c_str.as_ptr() as *const _))?;
-            Ok(BigNum::from_ptr(bn))
-        }
+        let c_str = CString::new(s.as_bytes()).map_err(ErrorStack::internal_error)?;
+        let bn = BigNum::new()?;
+        let mut bn_ptr = bn.as_ptr();
+        let result = unsafe { ffi::BN_dec2bn(&mut bn_ptr, c_str.as_ptr()) };
+        debug_assert_eq!(bn_ptr, bn.as_ptr());
+        cvt(result)?;
+        Ok(bn)
     }
 
     /// Creates a `BigNum` from a hexadecimal string.
     #[corresponds(BN_hex2bn)]
     pub fn from_hex_str(s: &str) -> Result<BigNum, ErrorStack> {
-        unsafe {
-            ffi::init();
-            let c_str = CString::new(s.as_bytes()).map_err(ErrorStack::internal_error)?;
-            let mut bn = ptr::null_mut();
-            cvt(ffi::BN_hex2bn(&mut bn, c_str.as_ptr() as *const _))?;
-            Ok(BigNum::from_ptr(bn))
-        }
+        let c_str = CString::new(s.as_bytes()).map_err(ErrorStack::internal_error)?;
+        let bn = BigNum::new()?;
+        let mut bn_ptr = bn.as_ptr();
+        let result = unsafe { ffi::BN_hex2bn(&mut bn_ptr, c_str.as_ptr()) };
+        debug_assert_eq!(bn_ptr, bn.as_ptr());
+        cvt(result)?;
+        Ok(bn)
     }
 
     /// Creates a new `BigNum` from an unsigned, big-endian encoded number of arbitrary length.
@@ -1154,6 +1154,12 @@ mod tests {
         let v1 = BigNum::from_slice(&vec).unwrap();
 
         assert_eq!(v0, v1);
+    }
+
+    #[test]
+    fn test_from_str_invalid_input() {
+        assert!(BigNum::from_dec_str("x").is_err());
+        assert!(BigNum::from_hex_str("g").is_err());
     }
 
     #[test]
