@@ -4,7 +4,7 @@ use super::{
     AlpnError, CertificateCompressor, ClientHello, GetSessionPendingError, PrivateKeyMethod,
     PrivateKeyMethodError, SelectCertError, SniError, Ssl, SslAlert, SslContext, SslContextRef,
     SslInfoCallbackAlert, SslInfoCallbackMode, SslInfoCallbackValue, SslRef, SslSession,
-    SslSessionRef, SslSignatureAlgorithm, SslVerifyError, SESSION_CTX_INDEX,
+    SslSessionRef, SslSignatureAlgorithm, SslVerifyError,
 };
 use crate::error::ErrorStack;
 use crate::ffi;
@@ -368,16 +368,10 @@ where
     let ssl = unsafe { SslRef::from_ptr_mut(ssl) };
     let session = unsafe { SslSession::from_ptr(session) };
 
-    let callback = ssl
-        .ex_data(*SESSION_CTX_INDEX)
-        .expect("BUG: session context missing")
+    let session_ctx = ssl.session_ctx();
+    let callback = session_ctx
         .ex_data(SslContext::cached_ex_index::<F>())
         .expect("BUG: new session callback missing");
-
-    // SAFETY: We can make `callback` outlive `ssl` because it is a callback
-    // stored in the session context set in `Ssl::new` so it is always
-    // guaranteed to outlive the lifetime of this function's scope.
-    let callback = unsafe { &*(callback as *const F) };
 
     callback(ssl, session);
 
@@ -421,16 +415,10 @@ where
     let data = unsafe { slice::from_raw_parts(data, len as usize) };
     let copy = unsafe { &mut *copy };
 
-    let callback = ssl
-        .ex_data(*SESSION_CTX_INDEX)
-        .expect("BUG: session context missing")
+    let session_ctx = ssl.session_ctx();
+    let callback = session_ctx
         .ex_data(SslContext::cached_ex_index::<F>())
         .expect("BUG: get session callback missing");
-
-    // SAFETY: We can make `callback` outlive `ssl` because it is a callback
-    // stored in the session context set in `Ssl::new` so it is always
-    // guaranteed to outlive the lifetime of this function's scope.
-    let callback = unsafe { &*(callback as *const F) };
 
     match callback(ssl, data) {
         Ok(Some(session)) => {

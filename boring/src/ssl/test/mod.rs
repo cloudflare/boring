@@ -635,6 +635,26 @@ fn refcount_ssl_context() {
 }
 
 #[test]
+fn raw_ssl_preserves_context_before_first_context_swap() {
+    let initial_ctx = SslContext::builder(SslMethod::tls()).unwrap().build();
+    let mut ssl = unsafe { Ssl::from_ptr(crate::ffi::SSL_new(initial_ctx.as_ptr())) };
+
+    assert_eq!(ssl.session_ctx().as_ptr(), initial_ctx.as_ptr());
+
+    let replacement_ctx = SslContext::builder(SslMethod::tls()).unwrap().build();
+    ssl.set_ssl_context(&replacement_ctx).unwrap();
+
+    assert_eq!(ssl.ssl_context().as_ptr(), replacement_ctx.as_ptr());
+    assert_eq!(ssl.session_ctx().as_ptr(), initial_ctx.as_ptr());
+
+    let second_replacement_ctx = SslContext::builder(SslMethod::tls()).unwrap().build();
+    ssl.set_ssl_context(&second_replacement_ctx).unwrap();
+
+    assert_eq!(ssl.ssl_context().as_ptr(), second_replacement_ctx.as_ptr());
+    assert_eq!(ssl.session_ctx().as_ptr(), initial_ctx.as_ptr());
+}
+
+#[test]
 #[cfg_attr(target_os = "windows", ignore)]
 #[cfg_attr(all(target_os = "macos"), ignore)]
 fn default_verify_paths() {
