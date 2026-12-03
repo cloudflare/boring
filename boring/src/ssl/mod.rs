@@ -725,6 +725,85 @@ impl fmt::Display for SslVersion {
     }
 }
 
+/// The reason early data was accepted or rejected.
+#[repr(transparent)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub struct SslEarlyDataReason(ffi::ssl_early_data_reason_t);
+
+impl SslEarlyDataReason {
+    /// The handshake has not progressed far enough for the early data status to be known.
+    pub const UNKNOWN: Self = Self(ffi::ssl_early_data_reason_t::ssl_early_data_unknown);
+
+    /// Early data is disabled for this connection.
+    pub const DISABLED: Self = Self(ffi::ssl_early_data_reason_t::ssl_early_data_disabled);
+
+    /// Early data was accepted.
+    pub const ACCEPTED: Self = Self(ffi::ssl_early_data_reason_t::ssl_early_data_accepted);
+
+    /// The negotiated protocol version does not support early data.
+    pub const PROTOCOL_VERSION: Self =
+        Self(ffi::ssl_early_data_reason_t::ssl_early_data_protocol_version);
+
+    /// The peer declined to offer or accept early data for an unknown reason.
+    pub const PEER_DECLINED: Self =
+        Self(ffi::ssl_early_data_reason_t::ssl_early_data_peer_declined);
+
+    /// The client did not offer a session.
+    pub const NO_SESSION_OFFERED: Self =
+        Self(ffi::ssl_early_data_reason_t::ssl_early_data_no_session_offered);
+
+    /// The server declined to resume the session.
+    pub const SESSION_NOT_RESUMED: Self =
+        Self(ffi::ssl_early_data_reason_t::ssl_early_data_session_not_resumed);
+
+    /// The session does not support early data.
+    pub const UNSUPPORTED_FOR_SESSION: Self =
+        Self(ffi::ssl_early_data_reason_t::ssl_early_data_unsupported_for_session);
+
+    /// The server sent a HelloRetryRequest.
+    pub const HELLO_RETRY_REQUEST: Self =
+        Self(ffi::ssl_early_data_reason_t::ssl_early_data_hello_retry_request);
+
+    /// The negotiated ALPN protocol did not match the session.
+    pub const ALPN_MISMATCH: Self =
+        Self(ffi::ssl_early_data_reason_t::ssl_early_data_alpn_mismatch);
+
+    /// The connection negotiated Channel ID, which is incompatible with early data.
+    pub const CHANNEL_ID: Self = Self(ffi::ssl_early_data_reason_t::ssl_early_data_channel_id);
+
+    /// The client and server ticket ages were too far apart.
+    pub const TICKET_AGE_SKEW: Self =
+        Self(ffi::ssl_early_data_reason_t::ssl_early_data_ticket_age_skew);
+
+    /// The QUIC parameters differ between this connection and the original.
+    pub const QUIC_PARAMETER_MISMATCH: Self =
+        Self(ffi::ssl_early_data_reason_t::ssl_early_data_quic_parameter_mismatch);
+
+    /// The application settings did not match the session.
+    pub const ALPS_MISMATCH: Self =
+        Self(ffi::ssl_early_data_reason_t::ssl_early_data_alps_mismatch);
+
+    /// Returns whether early data was accepted.
+    #[must_use]
+    pub fn is_accepted(&self) -> bool {
+        *self == Self::ACCEPTED
+    }
+
+    /// Returns the name of this reason, or `None` if it is unknown.
+    #[corresponds(SSL_early_data_reason_string)]
+    #[must_use]
+    pub fn name(&self) -> Option<&'static str> {
+        unsafe {
+            let name = ffi::SSL_early_data_reason_string(self.0);
+            if name.is_null() {
+                None
+            } else {
+                CStr::from_ptr(name).to_str().ok()
+            }
+        }
+    }
+}
+
 /// A signature verification algorithm.
 ///
 /// **WARNING**: The current implementation of `From` is unsound, as it's possible to create an
@@ -2104,6 +2183,23 @@ impl SslContextBuilder {
         unsafe { ffi::SSL_CTX_sess_set_cache_size(self.as_ptr(), size.into()).into() }
     }
 
+    /// Sets the lifetime, in seconds, of TLS 1.3 sessions created by this context.
+    #[corresponds(SSL_CTX_set_session_psk_dhe_timeout)]
+    pub fn set_session_psk_dhe_timeout(&mut self, timeout: u32) {
+        unsafe { ffi::SSL_CTX_set_session_psk_dhe_timeout(self.as_ptr(), timeout) }
+    }
+
+    /// Configures whether early data is enabled for connections created from this context.
+    ///
+    /// # Security
+    ///
+    /// Early data is replayable by a network attacker. Callers must not send or process operations
+    /// that are unsafe to replay while [`SslRef::in_early_data`] returns true.
+    #[corresponds(SSL_CTX_set_early_data_enabled)]
+    pub fn set_early_data_enabled(&mut self, enabled: bool) {
+        unsafe { ffi::SSL_CTX_set_early_data_enabled(self.as_ptr(), enabled as _) }
+    }
+
     /// Sets the context's supported signature algorithms.
     ///
     /// Prefer [`set_verify_algorithm_prefs`](Self::set_verify_algorithm_prefs),
@@ -2844,6 +2940,51 @@ impl SslSessionRef {
                 slice::from_raw_parts(p, len as usize)
             }
         }
+    }
+
+    /// Returns the session ticket, or `None` if the session has no ticket.
+    #[corresponds(SSL_SESSION_get0_ticket)]
+    #[must_use = "the returned session ticket should be inspected"]
+    pub fn ticket(&self) -> Option<&[u8]> {
+        unsafe {
+            let mut ticket = ptr::null();
+            let mut len = 0;
+            ffi::SSL_SESSION_get0_ticket(self.as_ptr(), &mut ticket, &mut len);
+            if ticket.is_null() || len == 0 {
+                None
+            } else {
+                Some(slice::from_raw_parts(ticket, len))
+            }
+        }
+    }
+
+    /// Returns the session ID context.
+    #[corresponds(SSL_SESSION_get0_id_context)]
+    #[must_use]
+    pub fn id_context(&self) -> &[u8] {
+        unsafe {
+            let mut len = 0;
+            let context = ffi::SSL_SESSION_get0_id_context(self.as_ptr(), &mut len);
+            if context.is_null() || len == 0 {
+                &[]
+            } else {
+                slice::from_raw_parts(context, len as usize)
+            }
+        }
+    }
+
+    /// Returns the session ticket lifetime hint, in seconds, or zero if none was set.
+    #[corresponds(SSL_SESSION_get_ticket_lifetime_hint)]
+    #[must_use]
+    pub fn ticket_lifetime_hint(&self) -> u32 {
+        unsafe { ffi::SSL_SESSION_get_ticket_lifetime_hint(self.as_ptr()) }
+    }
+
+    /// Returns whether early data would be attempted with this session if enabled.
+    #[corresponds(SSL_SESSION_early_data_capable)]
+    #[must_use]
+    pub fn is_early_data_capable(&self) -> bool {
+        unsafe { ffi::SSL_SESSION_early_data_capable(self.as_ptr()) != 0 }
     }
 
     /// Returns the length of the master key.
@@ -3812,6 +3953,32 @@ impl SslRef {
     #[must_use]
     pub fn session_reused(&self) -> bool {
         unsafe { ffi::SSL_session_reused(self.as_ptr()) != 0 }
+    }
+
+    /// Returns the reason early data was accepted or rejected.
+    #[corresponds(SSL_get_early_data_reason)]
+    #[must_use]
+    pub fn early_data_reason(&self) -> SslEarlyDataReason {
+        let reason = unsafe { ffi::SSL_get_early_data_reason(self.as_ptr()) };
+        SslEarlyDataReason(reason)
+    }
+
+    /// Returns whether the connection is currently sending or receiving early data.
+    #[corresponds(SSL_in_early_data)]
+    #[must_use]
+    pub fn in_early_data(&self) -> bool {
+        unsafe { ffi::SSL_in_early_data(self.as_ptr()) != 0 }
+    }
+
+    /// Configures whether early data is enabled for this connection.
+    ///
+    /// # Security
+    ///
+    /// Early data is replayable by a network attacker. Callers must not send or process operations
+    /// that are unsafe to replay while [`Self::in_early_data`] returns true.
+    #[corresponds(SSL_set_early_data_enabled)]
+    pub fn set_early_data_enabled(&mut self, enabled: bool) {
+        unsafe { ffi::SSL_set_early_data_enabled(self.as_ptr(), enabled as _) }
     }
 
     /// Sets the status response a client wishes the server to reply with.

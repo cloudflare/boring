@@ -48,6 +48,12 @@ impl ErrorCode {
 
     pub const PENDING_TICKET: ErrorCode = ErrorCode(ffi::SSL_ERROR_PENDING_TICKET);
 
+    /// Early data was rejected by the peer.
+    ///
+    /// Treat the connection as failed and retry any operations associated with the rejected early
+    /// data on a new connection. The peer may still have processed the early data.
+    pub const EARLY_DATA_REJECTED: ErrorCode = ErrorCode(ffi::SSL_ERROR_EARLY_DATA_REJECTED);
+
     /// A non-recoverable IO error occurred.
     pub const SYSCALL: ErrorCode = ErrorCode(ffi::SSL_ERROR_SYSCALL);
 
