@@ -16,8 +16,9 @@ use crate::srtp::SrtpProfileId;
 use crate::ssl::test::server::Server;
 use crate::ssl::{
     self, ExtensionType, ShutdownResult, ShutdownState, SniError, Ssl, SslAcceptor,
-    SslAcceptorBuilder, SslAlert, SslConnector, SslContext, SslFiletype, SslInfoCallbackMode,
-    SslMethod, SslOptions, SslRef, SslSignatureAlgorithm, SslStream, SslVerifyMode,
+    SslAcceptorBuilder, SslAlert, SslCipher, SslCipherId, SslConnector, SslContext, SslFiletype,
+    SslInfoCallbackMode, SslMethod, SslOptions, SslRef, SslSignatureAlgorithm, SslStream,
+    SslVerifyMode,
 };
 use crate::ssl::{HandshakeError, SslVersion};
 use crate::x509::store::X509StoreBuilder;
@@ -1470,6 +1471,86 @@ fn test_get_ciphers() {
     for (ctx_builder_cipher, ctx_cipher) in ctx_builder_ciphers.into_iter().zip(ctx_ciphers) {
         assert_eq!(ctx_builder_cipher, ctx_cipher);
     }
+}
+
+#[test]
+fn cipher_id() {
+    let id = SslCipherId::ECDHE_RSA_WITH_AES_128_GCM_SHA256;
+    assert_eq!(id.as_raw(), 0xc02f);
+    assert_eq!(SslCipherId::from(0xc02f), id);
+    assert_eq!(u16::from(id), 0xc02f);
+    assert_eq!(id.name(), Some("ECDHE-RSA-AES128-GCM-SHA256"));
+
+    let cipher = SslCipher::from_id(id).unwrap();
+    assert_eq!(cipher.id(), id);
+    assert_eq!(cipher.protocol_id(), id.as_raw());
+    assert_eq!(
+        cipher.key_exchange_nid().unwrap().as_raw(),
+        crate::ffi::NID_kx_ecdhe
+    );
+    assert_eq!(SslCipher::from_value(id.as_raw()).unwrap().id(), id);
+}
+
+#[test]
+fn removed_cipher_ids() {
+    assert_eq!(SslCipherId::RSA_WITH_RC4_128_SHA.as_raw(), 0x0005);
+    assert_eq!(SslCipherId::ECDHE_RSA_WITH_RC4_128_SHA.as_raw(), 0xc011);
+    assert_eq!(
+        SslCipherId::ECDHE_RSA_WITH_AES_256_CBC_SHA384.as_raw(),
+        0xc028
+    );
+    assert_eq!(
+        SslCipherId::ECDHE_RSA_WITH_3DES_EDE_CBC_SHA.as_raw(),
+        0xc012
+    );
+    assert_eq!(SslCipherId::ECDHE_ECDSA_WITH_RC4_128_SHA.as_raw(), 0xc007);
+    assert_eq!(
+        SslCipherId::ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA.as_raw(),
+        0xc008
+    );
+}
+
+#[test]
+fn psk_cipher_ids() {
+    assert_eq!(SslCipherId::PSK_WITH_AES_128_CBC_SHA.as_raw(), 0x008c);
+    assert_eq!(SslCipherId::PSK_WITH_AES_256_CBC_SHA.as_raw(), 0x008d);
+    assert_eq!(SslCipherId::ECDHE_PSK_WITH_AES_128_CBC_SHA.as_raw(), 0xc035);
+    assert_eq!(SslCipherId::ECDHE_PSK_WITH_AES_256_CBC_SHA.as_raw(), 0xc036);
+    assert_eq!(
+        SslCipherId::ECDHE_PSK_WITH_CHACHA20_POLY1305_SHA256.as_raw(),
+        0xccac
+    );
+    assert_eq!(
+        SslCipherId::ECDHE_PSK_WITH_CHACHA20_POLY1305_SHA256.name(),
+        Some("ECDHE-PSK-CHACHA20-POLY1305")
+    );
+}
+
+#[test]
+fn unknown_cipher_id() {
+    assert_eq!(SslCipherId::from_raw(u16::MAX).name(), None);
+}
+
+#[test]
+fn set_ssl_cipher_list() {
+    let ctx = SslContext::builder(SslMethod::tls()).unwrap().build();
+    let mut ssl = Ssl::new(&ctx).unwrap();
+    ssl.set_cipher_list("AES128-GCM-SHA256:not-a-cipher")
+        .unwrap();
+
+    let cipher_ids: Vec<_> = ssl.ciphers().iter().map(|cipher| cipher.id()).collect();
+    assert_eq!(cipher_ids, [SslCipherId::RSA_WITH_AES_128_GCM_SHA256]);
+}
+
+#[test]
+fn set_strict_ssl_cipher_list() {
+    let ctx = SslContext::builder(SslMethod::tls()).unwrap().build();
+    let mut ssl = Ssl::new(&ctx).unwrap();
+
+    ssl.set_strict_cipher_list("AES128-GCM-SHA256").unwrap();
+    assert!(ssl
+        .set_strict_cipher_list("AES128-GCM-SHA256:not-a-cipher")
+        .is_err());
 }
 
 #[test]

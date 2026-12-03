@@ -2630,11 +2630,92 @@ impl ClientHello<'_> {
     }
 }
 
+/// The IANA protocol identifier of an SSL/TLS cipher suite.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct SslCipherId(u16);
+
+impl SslCipherId {
+    // BoringSSL no longer exposes constants for some disabled cipher suites,
+    // but their protocol IDs remain stable and may still appear in logs.
+    pub const RSA_WITH_RC4_128_SHA: Self = Self(0x0005);
+    pub const ECDHE_RSA_WITH_RC4_128_SHA: Self = Self(0xc011);
+    pub const RSA_WITH_3DES_EDE_CBC_SHA: Self = Self(0x000a);
+    pub const ECDHE_RSA_WITH_3DES_EDE_CBC_SHA: Self = Self(0xc012);
+    pub const RSA_WITH_AES_256_CBC_SHA: Self = Self(0x0035);
+    pub const PSK_WITH_AES_256_CBC_SHA: Self = Self(0x008d);
+    pub const RSA_WITH_AES_256_CBC_SHA256: Self = Self(0x003d);
+    pub const RSA_WITH_AES_256_GCM_SHA384: Self = Self(0x009d);
+    pub const ECDHE_RSA_WITH_AES_256_CBC_SHA: Self = Self(0xc014);
+    pub const ECDHE_PSK_WITH_AES_256_CBC_SHA: Self = Self(0xc036);
+    pub const ECDHE_RSA_WITH_AES_256_CBC_SHA384: Self = Self(0xc028);
+    pub const ECDHE_RSA_WITH_AES_256_GCM_SHA384: Self = Self(0xc030);
+    pub const RSA_WITH_AES_128_CBC_SHA: Self = Self(0x002f);
+    pub const PSK_WITH_AES_128_CBC_SHA: Self = Self(0x008c);
+    pub const RSA_WITH_AES_128_CBC_SHA256: Self = Self(0x003c);
+    pub const RSA_WITH_AES_128_GCM_SHA256: Self = Self(0x009c);
+    pub const ECDHE_RSA_WITH_AES_128_CBC_SHA: Self = Self(0xc013);
+    pub const ECDHE_PSK_WITH_AES_128_CBC_SHA: Self = Self(0xc035);
+    pub const ECDHE_RSA_WITH_AES_128_CBC_SHA256: Self = Self(0xc027);
+    pub const ECDHE_RSA_WITH_AES_128_GCM_SHA256: Self = Self(0xc02f);
+    pub const ECDHE_ECDSA_WITH_RC4_128_SHA: Self = Self(0xc007);
+    pub const ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA: Self = Self(0xc008);
+    pub const ECDHE_ECDSA_WITH_AES_256_CBC_SHA: Self = Self(0xc00a);
+    pub const ECDHE_ECDSA_WITH_AES_256_CBC_SHA384: Self = Self(0xc024);
+    pub const ECDHE_ECDSA_WITH_AES_256_GCM_SHA384: Self = Self(0xc02c);
+    pub const ECDHE_ECDSA_WITH_AES_128_CBC_SHA: Self = Self(0xc009);
+    pub const ECDHE_ECDSA_WITH_AES_128_CBC_SHA256: Self = Self(0xc023);
+    pub const ECDHE_ECDSA_WITH_AES_128_GCM_SHA256: Self = Self(0xc02b);
+    pub const ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256: Self = Self(0xcca8);
+    pub const ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256: Self = Self(0xcca9);
+    pub const ECDHE_PSK_WITH_CHACHA20_POLY1305_SHA256: Self = Self(0xccac);
+    pub const CHACHA20_POLY1305_SHA256: Self = Self(0x1303);
+    pub const AES_128_GCM_SHA256: Self = Self(0x1301);
+    pub const AES_256_GCM_SHA384: Self = Self(0x1302);
+
+    /// Creates an `SslCipherId` from its 16-bit IANA protocol identifier.
+    #[must_use]
+    pub const fn from_raw(raw: u16) -> Self {
+        Self(raw)
+    }
+
+    /// Returns the 16-bit IANA protocol identifier.
+    #[must_use]
+    pub const fn as_raw(&self) -> u16 {
+        self.0
+    }
+
+    /// Returns the BoringSSL name of this cipher suite, or `None` if unknown.
+    #[must_use]
+    pub fn name(&self) -> Option<&'static str> {
+        SslCipher::from_id(*self).map(|cipher| cipher.name())
+    }
+}
+
+impl From<u16> for SslCipherId {
+    fn from(value: u16) -> Self {
+        Self::from_raw(value)
+    }
+}
+
+impl From<SslCipherId> for u16 {
+    fn from(value: SslCipherId) -> Self {
+        value.0
+    }
+}
+
 /// Information about a cipher.
 #[derive(Clone, Copy)]
 pub struct SslCipher(&'static SslCipherRef);
 
 impl SslCipher {
+    /// Returns the cipher with the provided IANA protocol identifier, or
+    /// `None` if BoringSSL does not recognize it.
+    #[must_use]
+    pub fn from_id(id: SslCipherId) -> Option<Self> {
+        Self::from_value(id.as_raw())
+    }
+
     #[corresponds(SSL_get_cipher_by_value)]
     #[must_use]
     pub fn from_value(value: u16) -> Option<Self> {
@@ -2689,6 +2770,12 @@ unsafe impl ForeignTypeRef for SslCipherRef {
 }
 
 impl SslCipherRef {
+    /// Returns the IANA protocol identifier of the cipher.
+    #[must_use]
+    pub fn id(&self) -> SslCipherId {
+        SslCipherId::from_raw(self.protocol_id())
+    }
+
     /// Returns the IANA number of the cipher.
     #[corresponds(SSL_CIPHER_get_protocol_id)]
     #[must_use]
@@ -2764,6 +2851,18 @@ impl SslCipherRef {
     #[must_use]
     pub fn cipher_is_aead(&self) -> bool {
         unsafe { ffi::SSL_CIPHER_is_aead(self.as_ptr()) != 0 }
+    }
+
+    /// Returns the NID corresponding to the cipher's key exchange.
+    #[corresponds(SSL_CIPHER_get_kx_nid)]
+    #[must_use]
+    pub fn key_exchange_nid(&self) -> Option<Nid> {
+        let n = unsafe { ffi::SSL_CIPHER_get_kx_nid(self.as_ptr()) };
+        if n == ffi::NID_undef {
+            None
+        } else {
+            Some(Nid::from_raw(n))
+        }
     }
 
     /// Returns the NID corresponding to the cipher's authentication type.
@@ -3097,6 +3196,44 @@ impl SslRef {
     pub fn clear_options(&mut self, option: SslOptions) -> SslOptions {
         let bits = unsafe { ffi::SSL_clear_options(self.as_ptr(), option.bits()) };
         SslOptions::from_bits_retain(bits)
+    }
+
+    /// Configures the cipher suites used by TLS 1.2 and earlier.
+    ///
+    /// Unrecognized entries are ignored, but an empty resulting list is an error.
+    /// This method does not affect TLS 1.3 cipher suites.
+    ///
+    /// See BoringSSL's [cipher suite configuration] for the list syntax.
+    ///
+    /// [cipher suite configuration]: https://commondatastorage.googleapis.com/chromium-boringssl-docs/ssl.h.html#Cipher-suite-configuration
+    #[corresponds(SSL_set_cipher_list)]
+    pub fn set_cipher_list(&mut self, cipher_list: &str) -> Result<(), ErrorStack> {
+        let cipher_list = CString::new(cipher_list).map_err(ErrorStack::internal_error)?;
+        unsafe {
+            cvt(ffi::SSL_set_cipher_list(
+                self.as_ptr(),
+                cipher_list.as_ptr(),
+            ))
+        }
+    }
+
+    /// Configures the cipher suites used by TLS 1.2 and earlier.
+    ///
+    /// Unlike [`Self::set_cipher_list`], this returns an error for unrecognized
+    /// entries. This method does not affect TLS 1.3 cipher suites.
+    ///
+    /// See BoringSSL's [cipher suite configuration] for the list syntax.
+    ///
+    /// [cipher suite configuration]: https://commondatastorage.googleapis.com/chromium-boringssl-docs/ssl.h.html#Cipher-suite-configuration
+    #[corresponds(SSL_set_strict_cipher_list)]
+    pub fn set_strict_cipher_list(&mut self, cipher_list: &str) -> Result<(), ErrorStack> {
+        let cipher_list = CString::new(cipher_list).map_err(ErrorStack::internal_error)?;
+        unsafe {
+            cvt(ffi::SSL_set_strict_cipher_list(
+                self.as_ptr(),
+                cipher_list.as_ptr(),
+            ))
+        }
     }
 
     #[corresponds(SSL_set1_curves_list)]
