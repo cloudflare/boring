@@ -46,7 +46,7 @@ Versions with a prerelease component, such as `5.4.0-rc.1`, are marked as GitHub
  * `X509StoreBuilder::add_cert` takes a reference.
  * `hyper` 0.x support has been removed. Use `hyper` 1.x.
 
-To support both v4 and v5, add `boring = ">=4.22,<6"` to `Cargo.toml`. If you need to auto-detect the version selected, add `boring-sys = ">=4.22,<6"` as a direct dependency, and in your `build.rs` check if `DEP_BORINGSSL_VERSION_MAJOR` env var is set to `5`. Versions older than 5.2.0 don't set it.
+To support both v4 and v5, add `boring = ">=4.22,<6"` to `Cargo.toml`. If you need to auto-detect the version selected, add `boring-sys = ">=4.22,<6"` as a direct dependency, and in your `build.rs` check `DEP_BORINGSSL_VERSION` for the exact version when available or `DEP_BORINGSSL_VERSION_MAJOR` for the major version. Versions older than 5.2.0 don't set the major version, and versions older than 5.6.1 don't set the exact version.
 
 ## Contribution
 

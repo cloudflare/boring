@@ -73,7 +73,11 @@ impl Config {
             .as_ref()
             .is_some_and(|path| path.join("src").exists());
 
-        // DEP_BORINGSSL_VERSION_MAJOR
+        // DEP_BORINGSSL_VERSION and DEP_BORINGSSL_VERSION_MAJOR
+        println!(
+            "cargo:version={}",
+            env::var("CARGO_PKG_VERSION").unwrap_or_default()
+        );
         println!(
             "cargo:version_major={}",
             env::var("CARGO_PKG_VERSION_MAJOR").unwrap_or_default()
