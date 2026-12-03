@@ -35,6 +35,7 @@ mod cert_verify;
 mod custom_verify;
 mod ech;
 mod private_key_method;
+mod scts;
 mod server;
 mod session;
 mod session_resumption;
