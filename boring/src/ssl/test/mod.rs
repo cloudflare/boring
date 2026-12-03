@@ -21,7 +21,7 @@ use crate::ssl::{
 };
 use crate::ssl::{HandshakeError, SslVersion};
 use crate::x509::store::X509StoreBuilder;
-use crate::x509::verify::X509CheckFlags;
+use crate::x509::verify::{X509CheckFlags, X509VerifyFlags};
 use crate::x509::{X509Name, X509};
 
 use super::CompliancePolicy;
@@ -51,6 +51,27 @@ fn fixture_verify_store() -> X509StoreBuilder {
     store.add_cert(X509::from_pem(ROOT_CERT).unwrap()).unwrap();
     store.verify_param_mut().set_time(fixture_verify_time());
     store
+}
+
+#[test]
+fn set_context_verify_param() {
+    let mut context = SslContext::builder(SslMethod::tls()).unwrap();
+    context
+        .verify_param_mut()
+        .set_flags(X509VerifyFlags::CRL_CHECK);
+
+    assert!(context
+        .verify_param_mut()
+        .flags()
+        .contains(X509VerifyFlags::CRL_CHECK));
+}
+
+#[test]
+#[should_panic(expected = "This context is not configured for X.509 certificates")]
+fn context_verify_param_requires_x509() {
+    let method = unsafe { SslMethod::tls_with_buffer() };
+    let mut context = SslContext::builder(method).unwrap();
+    context.verify_param_mut();
 }
 
 fn malformed_certificate_der() -> Vec<u8> {
