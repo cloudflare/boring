@@ -56,13 +56,32 @@ impl MemBio {
 
     pub fn get_buf(&self) -> &[u8] {
         unsafe {
-            let mut ptr = ptr::null_mut();
-            let len = ffi::BIO_get_mem_data(self.0, &mut ptr);
-            if ptr.is_null() || len < 0 {
+            let mut ptr = ptr::null();
+            let mut len = 0;
+            if ffi::BIO_mem_contents(self.0, &mut ptr, &mut len) == 0 || ptr.is_null() {
                 return &[];
             }
             // SAFETY: the null case is handled above and the memory BIO owns `len` bytes.
-            slice::from_raw_parts(ptr.cast_const().cast(), len as usize)
+            slice::from_raw_parts(ptr.cast(), len)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mem_bio_contents() {
+        let bio = MemBio::new().unwrap();
+        assert_eq!(bio.get_buf(), b"");
+
+        let contents = b"hello";
+        // SAFETY: `bio` and `contents` remain valid for the duration of the call.
+        assert_eq!(
+            unsafe { ffi::BIO_write_all(bio.as_ptr(), contents.as_ptr().cast(), contents.len()) },
+            1
+        );
+        assert_eq!(bio.get_buf(), contents);
     }
 }
