@@ -603,6 +603,17 @@ impl X509Ref {
         }
     }
 
+    /// Returns the BIT STRING portion of this certificate's public key.
+    #[corresponds(X509_get0_pubkey_bitstr)]
+    #[must_use]
+    pub fn public_key_bitstring(&self) -> &Asn1BitStringRef {
+        unsafe {
+            let bitstring = ffi::X509_get0_pubkey_bitstr(self.as_ptr());
+            assert!(!bitstring.is_null());
+            Asn1BitStringRef::from_ptr(bitstring)
+        }
+    }
+
     /// Returns a digest of the DER representation of the certificate.
     #[corresponds(X509_digest)]
     pub fn digest(&self, hash_type: MessageDigest) -> Result<DigestBytes, ErrorStack> {

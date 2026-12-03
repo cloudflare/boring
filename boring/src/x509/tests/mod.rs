@@ -247,6 +247,10 @@ fn test_subject_key_id() {
             5
         ]
     );
+    assert_eq!(
+        crate::sha::sha1(cert.public_key_bitstring().as_slice()),
+        ski.as_slice()
+    );
 
     let aki = cert.authority_key_id();
     assert!(aki.is_none());
