@@ -782,6 +782,12 @@ impl SslSignatureAlgorithm {
 
     pub const ML_DSA_87: SslSignatureAlgorithm = SslSignatureAlgorithm(0x0906);
 
+    /// Returns the IANA TLS SignatureScheme codepoint.
+    #[must_use]
+    pub const fn as_raw(&self) -> u16 {
+        self.0
+    }
+
     /// Returns the name of this signature algorithm, or `None` if unknown.
     ///
     /// For ECDSA algorithms the TLS 1.3 form is returned
@@ -826,6 +832,67 @@ impl fmt::Display for SslSignatureAlgorithm {
 impl From<u16> for SslSignatureAlgorithm {
     fn from(value: u16) -> Self {
         Self(value)
+    }
+}
+
+/// A signature algorithm in its two-byte wire encoding.
+#[repr(transparent)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub struct WireSignatureAlgorithm([u8; 2]);
+
+impl WireSignatureAlgorithm {
+    /// Returns the IANA TLS SignatureScheme codepoint.
+    #[must_use]
+    pub const fn as_raw(&self) -> u16 {
+        u16::from_be_bytes(self.0)
+    }
+}
+
+impl From<WireSignatureAlgorithm> for SslSignatureAlgorithm {
+    fn from(value: WireSignatureAlgorithm) -> Self {
+        Self(value.as_raw())
+    }
+}
+
+impl From<SslSignatureAlgorithm> for WireSignatureAlgorithm {
+    fn from(value: SslSignatureAlgorithm) -> Self {
+        Self(value.0.to_be_bytes())
+    }
+}
+
+impl PartialEq<SslSignatureAlgorithm> for WireSignatureAlgorithm {
+    fn eq(&self, other: &SslSignatureAlgorithm) -> bool {
+        SslSignatureAlgorithm::from(*self) == *other
+    }
+}
+
+impl PartialEq<WireSignatureAlgorithm> for SslSignatureAlgorithm {
+    fn eq(&self, other: &WireSignatureAlgorithm) -> bool {
+        *self == SslSignatureAlgorithm::from(*other)
+    }
+}
+
+/// Error returned when a ClientHello signature algorithms extension is malformed.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub struct ClientHelloSigAlgsError;
+
+impl fmt::Display for ClientHelloSigAlgsError {
+    fn fmt(&self, fmt: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt.write_str("invalid ClientHello signature algorithms extension")
+    }
+}
+
+impl std::error::Error for ClientHelloSigAlgsError {}
+
+impl From<ClientHelloSigAlgsError> for SelectCertError {
+    fn from(_: ClientHelloSigAlgsError) -> Self {
+        Self::ERROR
+    }
+}
+
+impl From<ClientHelloSigAlgsError> for AsyncSelectCertError {
+    fn from(_: ClientHelloSigAlgsError) -> Self {
+        Self
     }
 }
 
@@ -2119,11 +2186,10 @@ impl SslContextBuilder {
 
     /// Sets the context's supported signature algorithms.
     ///
-    /// Prefer [`set_verify_algorithm_prefs`](Self::set_verify_algorithm_prefs),
-    /// which takes raw IANA codepoints rather than an OpenSSL-style colon-separated
-    /// string. Note that unlike `set_sigalgs_list`, `set_verify_algorithm_prefs`
-    /// only configures the verify preference list and does not also set the
-    /// signing algorithm prefs.
+    /// Prefer [`set_verify_algorithm_prefs`](Self::set_verify_algorithm_prefs) and
+    /// [`set_signing_algorithm_prefs`](Self::set_signing_algorithm_prefs), which take raw IANA
+    /// codepoints rather than an OpenSSL-style colon-separated string. Unlike `set_sigalgs_list`,
+    /// each method only configures its corresponding preference list.
     #[corresponds(SSL_CTX_set1_sigalgs_list)]
     pub fn set_sigalgs_list(&mut self, sigalgs: &str) -> Result<(), ErrorStack> {
         let sigalgs = CString::new(sigalgs).map_err(ErrorStack::internal_error)?;
@@ -2145,6 +2211,22 @@ impl SslContextBuilder {
     #[corresponds(SSL_CTX_set_permute_extensions)]
     pub fn set_permute_extensions(&mut self, enabled: bool) {
         unsafe { ffi::SSL_CTX_set_permute_extensions(self.as_ptr(), enabled as _) }
+    }
+
+    /// Sets the signature algorithms used when signing with this context's private key.
+    #[corresponds(SSL_CTX_set_signing_algorithm_prefs)]
+    pub fn set_signing_algorithm_prefs(
+        &mut self,
+        prefs: &[SslSignatureAlgorithm],
+    ) -> Result<(), ErrorStack> {
+        unsafe {
+            cvt_0i(ffi::SSL_CTX_set_signing_algorithm_prefs(
+                self.as_ptr(),
+                prefs.as_ptr().cast(),
+                prefs.len(),
+            ))
+            .map(|_| ())
+        }
     }
 
     /// Sets the context's supported signature verification algorithms.
@@ -2592,6 +2674,37 @@ impl ClientHello<'_> {
             // SAFETY: the extension points into the non-null ClientHello backing buffer.
             Some(slice::from_raw_parts(ptr, len))
         }
+    }
+
+    /// Returns the signature algorithms the peer is able to verify, or `None` if the extension is
+    /// absent. Returns an error if the extension is malformed.
+    ///
+    /// If TLS 1.2 is negotiated, `None` means BoringSSL uses the protocol's default signature
+    /// algorithms, not that the peer accepts none.
+    pub fn peer_verify_algorithms(
+        &self,
+    ) -> Result<Option<&[WireSignatureAlgorithm]>, ClientHelloSigAlgsError> {
+        let Some(extension) = self.get_extension(ExtensionType::SIGNATURE_ALGORITHMS) else {
+            return Ok(None);
+        };
+        if extension.len() < 2 {
+            return Err(ClientHelloSigAlgsError);
+        }
+
+        let (encoded_len, algorithms) = extension.split_at(2);
+        let encoded_len = u16::from_be_bytes([encoded_len[0], encoded_len[1]]) as usize;
+        if algorithms.is_empty() || algorithms.len() % 2 != 0 || encoded_len != algorithms.len() {
+            return Err(ClientHelloSigAlgsError);
+        }
+
+        // SAFETY: WireSignatureAlgorithm is transparent over two bytes, has byte alignment, and
+        // accepts every bit pattern. The extension length was checked to be even above.
+        Ok(Some(unsafe {
+            slice::from_raw_parts(
+                algorithms.as_ptr().cast::<WireSignatureAlgorithm>(),
+                algorithms.len() / 2,
+            )
+        }))
     }
 
     pub fn ssl_mut(&mut self) -> &mut SslRef {
@@ -3262,6 +3375,22 @@ impl SslRef {
         unsafe { cvt_0i(ffi::SSL_set1_curves_list(self.as_ptr(), curves.as_ptr())).map(|_| ()) }
     }
 
+    /// Sets the signature algorithms used when signing with this connection's private key.
+    #[corresponds(SSL_set_signing_algorithm_prefs)]
+    pub fn set_signing_algorithm_prefs(
+        &mut self,
+        prefs: &[SslSignatureAlgorithm],
+    ) -> Result<(), ErrorStack> {
+        unsafe {
+            cvt_0i(ffi::SSL_set_signing_algorithm_prefs(
+                self.as_ptr(),
+                prefs.as_ptr().cast(),
+                prefs.len(),
+            ))
+            .map(|_| ())
+        }
+    }
+
     #[corresponds(SSL_set_verify_algorithm_prefs)]
     pub fn set_verify_algorithm_prefs(
         &mut self,
@@ -3497,6 +3626,29 @@ impl SslRef {
         } else {
             Some(SslSignatureAlgorithm(sigalg))
         }
+    }
+
+    /// Returns the signature algorithms the peer is able to verify, or `None` if the peer did not
+    /// send them.
+    ///
+    /// With TLS 1.2, `None` means BoringSSL uses the protocol's default signature algorithms, not
+    /// that the peer accepts none.
+    ///
+    /// BoringSSL only defines this function during callbacks set by `SSL_CTX_set_cert_cb` and
+    /// `SSL_CTX_set_client_cert_cb`, or while the handshake is paused because of those callbacks.
+    /// Use [`ClientHello::peer_verify_algorithms`] during an earlier ClientHello callback.
+    #[corresponds(SSL_get0_peer_verify_algorithms)]
+    #[must_use]
+    pub fn peer_verify_algorithms(&self) -> Option<&[SslSignatureAlgorithm]> {
+        let mut algorithms = ptr::null();
+        let len = unsafe { ffi::SSL_get0_peer_verify_algorithms(self.as_ptr(), &mut algorithms) };
+        if len == 0 || algorithms.is_null() {
+            return None;
+        }
+
+        // SAFETY: BoringSSL's non-empty peer algorithm array has allocated storage and remains
+        // valid while the handshake is paused in the documented callback window.
+        Some(unsafe { slice::from_raw_parts(algorithms.cast(), len) })
     }
 
     /// Returns the signature algorithm this side used to sign the current TLS handshake,

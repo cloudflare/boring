@@ -4,7 +4,7 @@ use crate::error::ErrorStack;
 use crate::ex_data::Index;
 use crate::pkey::{PKeyRef, Private};
 use crate::ssl::callbacks;
-use crate::ssl::{PrivateKeyMethod, SslRef};
+use crate::ssl::{PrivateKeyMethod, SslRef, SslSignatureAlgorithm};
 use crate::{cvt_0i, cvt_n};
 use crate::{ffi, free_data_box};
 use foreign_types::{ForeignType, ForeignTypeRef};
@@ -155,6 +155,22 @@ impl SslCredentialBuilder {
         }
     }
 
+    /// Sets the signature algorithms used when signing with this credential's private key.
+    #[corresponds(SSL_CREDENTIAL_set1_signing_algorithm_prefs)]
+    pub fn set_signing_algorithm_prefs(
+        &mut self,
+        prefs: &[SslSignatureAlgorithm],
+    ) -> Result<(), ErrorStack> {
+        unsafe {
+            cvt_0i(ffi::SSL_CREDENTIAL_set1_signing_algorithm_prefs(
+                self.0.as_ptr(),
+                prefs.as_ptr().cast(),
+                prefs.len(),
+            ))
+            .map(|_| ())
+        }
+    }
+
     /// Configures a custom private key method on the credential.
     ///
     /// See [`PrivateKeyMethod`] for more details.
@@ -261,6 +277,15 @@ mod tests {
         // With a private key set, passing `None` should succeed and derive the
         // SPKI from the private key.
         cred.set_spki_bytes(None).unwrap();
+    }
+
+    #[test]
+    fn set_signing_algorithm_prefs() {
+        let key = generate_key();
+        let mut cred = SslCredential::new_raw_public_key().unwrap();
+        cred.set_private_key(&key).unwrap();
+        cred.set_signing_algorithm_prefs(&[SslSignatureAlgorithm::ECDSA_SECP256R1_SHA256])
+            .unwrap();
     }
 
     #[test]

@@ -1,11 +1,12 @@
 use foreign_types::{ForeignType, ForeignTypeRef};
+use std::ffi::{c_int, c_void};
 use std::io;
 use std::io::prelude::*;
 use std::mem;
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 
 use crate::asn1::Asn1StringRef;
@@ -18,7 +19,7 @@ use crate::ssl::{
     self, ExtensionType, ShutdownResult, ShutdownState, SniError, Ssl, SslAcceptor,
     SslAcceptorBuilder, SslAlert, SslCipher, SslCipherId, SslConnector, SslContext, SslFiletype,
     SslInfoCallbackMode, SslMethod, SslOptions, SslRef, SslSignatureAlgorithm, SslStream,
-    SslVerifyMode,
+    SslVerifyMode, WireSignatureAlgorithm,
 };
 use crate::ssl::{HandshakeError, SslVersion};
 use crate::x509::store::X509StoreBuilder;
@@ -422,6 +423,73 @@ fn test_select_cert_ok() {
 
     let client = server.client();
     client.connect();
+}
+
+#[test]
+fn test_select_cert_peer_verify_algorithms() {
+    let algorithms = Arc::new(std::sync::Mutex::new(None));
+    let mut server = Server::builder();
+    server.ctx().set_select_certificate_callback({
+        let algorithms = algorithms.clone();
+        move |client_hello| {
+            *algorithms.lock().unwrap() =
+                Some(client_hello.peer_verify_algorithms()?.unwrap().to_vec());
+            Ok(())
+        }
+    });
+    let server = server.build();
+
+    let mut client = server.client();
+    let expected = [
+        SslSignatureAlgorithm::RSA_PSS_RSAE_SHA384,
+        SslSignatureAlgorithm::RSA_PSS_RSAE_SHA256,
+    ];
+    client.ctx().set_verify_algorithm_prefs(&expected).unwrap();
+    client.connect();
+
+    let algorithms = algorithms.lock().unwrap();
+    let algorithms = algorithms.as_deref().unwrap();
+    assert_eq!(algorithms, expected);
+    assert_eq!(expected, algorithms);
+    assert_eq!(SslSignatureAlgorithm::from(algorithms[0]), expected[0]);
+    assert_eq!(WireSignatureAlgorithm::from(expected[0]), algorithms[0]);
+    assert_eq!(algorithms[0].as_raw(), expected[0].as_raw());
+}
+
+#[test]
+fn test_cert_cb_peer_verify_algorithms() {
+    unsafe extern "C" fn capture_algorithms(ssl: *mut ffi::SSL, arg: *mut c_void) -> c_int {
+        // SAFETY: arg points to the Mutex owned by the Arc retained through the handshake.
+        let algorithms = unsafe { &*arg.cast::<Mutex<Option<Vec<SslSignatureAlgorithm>>>>() };
+        // SAFETY: BoringSSL provides a live SSL pointer for the duration of this callback.
+        let ssl = unsafe { SslRef::from_ptr(ssl) };
+        *algorithms.lock().unwrap() = ssl.peer_verify_algorithms().map(ToOwned::to_owned);
+        1
+    }
+
+    let algorithms: Arc<Mutex<Option<Vec<SslSignatureAlgorithm>>>> = Arc::new(Mutex::new(None));
+    let mut server = Server::builder();
+    server.ssl_cb({
+        let algorithms = algorithms.clone();
+        move |ssl| unsafe {
+            ffi::SSL_set_cert_cb(
+                ssl.as_ptr(),
+                Some(capture_algorithms),
+                Arc::as_ptr(&algorithms).cast_mut().cast(),
+            );
+        }
+    });
+    let server = server.build();
+
+    let mut client = server.client();
+    let expected = [
+        SslSignatureAlgorithm::RSA_PSS_RSAE_SHA384,
+        SslSignatureAlgorithm::RSA_PSS_RSAE_SHA256,
+    ];
+    client.ctx().set_verify_algorithm_prefs(&expected).unwrap();
+    client.connect();
+
+    assert_eq!(algorithms.lock().unwrap().as_deref(), Some(&expected[..]));
 }
 
 #[test]
@@ -1914,8 +1982,49 @@ fn signature_algorithm_used_mtls_client() {
 }
 
 // ===========================================================================
-// per-connection verify algorithm prefs
+// signing and verify algorithm prefs
 // ===========================================================================
+
+#[test]
+fn set_signing_algorithm_prefs_ctx_accepts_matching() {
+    let mut server_builder = Server::builder();
+    server_builder
+        .ctx()
+        .set_signing_algorithm_prefs(&[SslSignatureAlgorithm::RSA_PSS_RSAE_SHA256])
+        .expect("signing prefs should be accepted");
+    let server = server_builder.build();
+
+    let s = server.client().connect();
+    let sa = s.ssl().peer_signature_algorithm().unwrap();
+    assert_eq!(sa, SslSignatureAlgorithm::RSA_PSS_RSAE_SHA256);
+}
+
+#[test]
+fn set_signing_algorithm_prefs_ssl_accepts_matching() {
+    let mut server_builder = Server::builder();
+    server_builder.ssl_cb(|ssl| {
+        ssl.set_signing_algorithm_prefs(&[SslSignatureAlgorithm::RSA_PSS_RSAE_SHA256])
+            .expect("signing prefs should be accepted");
+    });
+    let server = server_builder.build();
+
+    let s = server.client().connect();
+    let sa = s.ssl().peer_signature_algorithm().unwrap();
+    assert_eq!(sa, SslSignatureAlgorithm::RSA_PSS_RSAE_SHA256);
+}
+
+#[test]
+fn set_signing_algorithm_prefs_ssl_rejects_unsatisfiable() {
+    let mut server_builder = Server::builder();
+    server_builder.should_error();
+    server_builder.ssl_cb(|ssl| {
+        ssl.set_signing_algorithm_prefs(&[SslSignatureAlgorithm::ED25519])
+            .expect("signing prefs should be accepted by setter");
+    });
+    let server = server_builder.build();
+
+    let _err = server.client().connect_err();
+}
 
 #[test]
 fn set_verify_algorithm_prefs_ssl_accepts_matching() {
