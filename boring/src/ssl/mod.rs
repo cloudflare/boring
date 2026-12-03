@@ -1273,6 +1273,19 @@ impl SslContextBuilder {
         }
     }
 
+    /// Returns a mutable reference to the X509 verification configuration.
+    ///
+    /// # Panics
+    ///
+    /// This method panics if this context is not configured for X.509
+    /// certificates.
+    #[corresponds(SSL_CTX_get0_param)]
+    pub fn verify_param_mut(&mut self) -> &mut X509VerifyParamRef {
+        self.ctx.check_x509();
+
+        unsafe { X509VerifyParamRef::from_ptr_mut(ffi::SSL_CTX_get0_param(self.as_ptr())) }
+    }
+
     /// Sets a custom certificate store for verifying peer certificates.
     #[corresponds(SSL_CTX_set0_verify_cert_store)]
     pub fn set_verify_cert_store(&mut self, cert_store: X509Store) -> Result<(), ErrorStack> {
