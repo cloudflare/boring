@@ -8,6 +8,7 @@ license = "MIT OR Apache-2.0"
 repository = { workspace = true }
 documentation = "https://docs.rs/hyper-boring"
 readme = "README.md"
+links = "hyper_boring"
 exclude = ["test/*"]
 rust-version = { workspace = true }
 
