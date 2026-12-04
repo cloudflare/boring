@@ -116,6 +116,10 @@ pub use self::connector::{
 pub use self::credential::{SslCredential, SslCredentialBuilder, SslCredentialRef};
 pub use self::ech::{SslEchKeys, SslEchKeysRef};
 pub use self::error::{Error, ErrorCode, HandshakeError};
+pub use self::trust_anchors::{
+    BorrowedTrustAnchorIdList, OwnedTrustAnchorIdList, TrustAnchorIdList, TrustAnchorIdListError,
+    TrustAnchorIdListIter,
+};
 
 mod async_callbacks;
 mod bio;
@@ -128,6 +132,7 @@ mod error;
 mod mut_only;
 #[cfg(test)]
 pub(crate) mod test;
+mod trust_anchors;
 
 bitflags! {
     /// Options controlling the behavior of an `SslContext`.
