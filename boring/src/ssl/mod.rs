@@ -60,10 +60,9 @@
 use foreign_types::{ForeignType, ForeignTypeRef, Opaque};
 use openssl_macros::corresponds;
 use std::any::TypeId;
-use std::cell::Cell;
 use std::collections::HashMap;
 use std::convert::TryInto;
-use std::ffi::{c_char, c_int, c_uchar, c_uint, c_void};
+use std::ffi::{c_char, c_int, c_uchar, c_uint};
 use std::ffi::{CStr, CString};
 use std::fmt;
 use std::io;
@@ -77,7 +76,6 @@ use std::ptr::{self, NonNull};
 use std::slice;
 use std::str;
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::Duration;
 
 use crate::dh::DhRef;
 use crate::ec::EcKeyRef;
@@ -119,6 +117,7 @@ pub use self::connector::{
 pub use self::credential::{SslCredential, SslCredentialBuilder, SslCredentialRef};
 pub use self::ech::{SslEchKeys, SslEchKeysRef};
 pub use self::error::{Error, ErrorCode, HandshakeError};
+pub use self::mock_clock::SslMockClockError;
 pub use self::scts::{BorrowedSctList, OwnedSctList, SctList, SctListError, SctListIter};
 pub use self::trust_anchors::{
     BorrowedTrustAnchorIdList, OwnedTrustAnchorIdList, TrustAnchorIdList, TrustAnchorIdListError,
@@ -134,6 +133,7 @@ mod connector;
 mod credential;
 mod ech;
 mod error;
+mod mock_clock;
 mod mut_only;
 mod scts;
 #[cfg(test)]
@@ -510,10 +510,6 @@ static SESSION_CTX_INDEX: LazyLock<Index<Ssl, SslContext>> =
     LazyLock::new(|| Ssl::new_ex_index().unwrap());
 static X509_FLAG_INDEX: LazyLock<Index<SslContext, bool>> =
     LazyLock::new(|| SslContext::new_ex_index().unwrap());
-
-thread_local! {
-    static THREAD_LOCAL_MOCK_CLOCK: Cell<Option<ThreadLocalMockClock>> = const { Cell::new(None) };
-}
 
 /// An error returned from the SNI callback.
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -1084,82 +1080,6 @@ impl SslInfoCallbackMode {
 
     /// Signaled when the current iteration of the client-side handshake state machine completes.
     pub const CONNECT_EXIT: Self = Self(ffi::SSL_CB_CONNECT_EXIT);
-}
-
-/// A callback that overrides the clock used by an [`SslContext`].
-///
-/// This is intended for testing. The callback must fully initialize `out_clock` with a
-/// nonnegative timestamp. `tv_usec` must be in the range `0..1_000_000`, and the returned time
-/// should not move backwards.
-///
-/// BoringSSL always passes null for `ssl` and a valid, non-null pointer for `out_clock`.
-///
-/// # Safety
-///
-/// The callback must fully initialize `out_clock` and must not panic or otherwise unwind.
-/// Unwinding through the C ABI boundary is unsound and may abort the process.
-pub type SslCurrentTimeCallback =
-    unsafe extern "C" fn(ssl: *const c_void, out_clock: *mut libc::timeval);
-
-/// An error returned while configuring the thread-local mock clock.
-#[non_exhaustive]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SslMockClockError {
-    /// The thread-local mock clock has not been initialized.
-    ClockNotSet,
-    /// The resulting timestamp cannot be represented by the platform's `time_t`.
-    TimeOutOfRange,
-    /// The thread-local clock is unavailable, such as during thread-local destruction.
-    ThreadLocalUnavailable,
-}
-
-impl fmt::Display for SslMockClockError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::ClockNotSet => "the thread-local mock clock has not been set",
-            Self::TimeOutOfRange => "the mock clock is outside the platform time_t range",
-            Self::ThreadLocalUnavailable => "the thread-local mock clock is unavailable",
-        })
-    }
-}
-
-impl std::error::Error for SslMockClockError {}
-
-#[derive(Clone, Copy)]
-struct ThreadLocalMockClock {
-    time: Duration,
-    timeval: ffi::timeval,
-}
-
-impl ThreadLocalMockClock {
-    fn new(time: Duration) -> Result<Self, SslMockClockError> {
-        Ok(Self {
-            time,
-            timeval: ffi::timeval {
-                tv_sec: time
-                    .as_secs()
-                    .try_into()
-                    .map_err(|_| SslMockClockError::TimeOutOfRange)?,
-                tv_usec: time
-                    .subsec_micros()
-                    .try_into()
-                    .map_err(|_| SslMockClockError::TimeOutOfRange)?,
-            },
-        })
-    }
-}
-
-unsafe extern "C" fn raw_thread_local_mock_time(
-    _ssl: *const ffi::SSL,
-    out_clock: *mut ffi::timeval,
-) {
-    let clock = THREAD_LOCAL_MOCK_CLOCK
-        .try_with(Cell::get)
-        .ok()
-        .flatten()
-        .map(|clock| clock.timeval)
-        .unwrap_or_default();
-    unsafe { out_clock.write(clock) };
 }
 
 /// The `value` argument to an info callback. The most-significant byte is the alert level, while
@@ -2383,75 +2303,6 @@ impl SslContextBuilder {
     #[allow(clippy::useless_conversion)]
     pub fn set_session_cache_size(&mut self, size: u32) -> u64 {
         unsafe { ffi::SSL_CTX_sess_set_cache_size(self.as_ptr(), size.into()).into() }
-    }
-
-    /// Overrides the clock used by connections created from this context.
-    ///
-    /// This is intended for testing. See [`SslCurrentTimeCallback`] for the callback's contract.
-    #[corresponds(SSL_CTX_set_current_time_cb)]
-    pub fn set_current_time_callback(&mut self, callback: SslCurrentTimeCallback) {
-        // The callback's first argument is always null, so its pointee type is immaterial. The
-        // second argument is the platform's C `struct timeval`, which is `libc::timeval`.
-        let callback = unsafe {
-            mem::transmute::<
-                SslCurrentTimeCallback,
-                unsafe extern "C" fn(*const ffi::SSL, *mut ffi::timeval),
-            >(callback)
-        };
-        unsafe { ffi::SSL_CTX_set_current_time_cb(self.as_ptr(), Some(callback)) }
-    }
-
-    /// Sets the mock clock for the current thread to `time`, measured from the Unix epoch.
-    ///
-    /// Sub-microsecond precision is retained when the clock is advanced, but BoringSSL observes
-    /// the clock at microsecond precision.
-    pub fn set_thread_local_mock_clock(time: Duration) -> Result<(), SslMockClockError> {
-        let clock = ThreadLocalMockClock::new(time)?;
-        THREAD_LOCAL_MOCK_CLOCK
-            .try_with(|state| state.set(Some(clock)))
-            .map_err(|_| SslMockClockError::ThreadLocalUnavailable)
-    }
-
-    /// Advances the mock clock for the current thread by `delta`.
-    ///
-    /// The clock is left unchanged if it has not been set or the resulting timestamp cannot be
-    /// represented by the platform's `time_t`.
-    pub fn advance_thread_local_mock_clock(delta: Duration) -> Result<(), SslMockClockError> {
-        THREAD_LOCAL_MOCK_CLOCK
-            .try_with(|clock| {
-                let current = clock.get().ok_or(SslMockClockError::ClockNotSet)?;
-                let advanced = current
-                    .time
-                    .checked_add(delta)
-                    .ok_or(SslMockClockError::TimeOutOfRange)?;
-                clock.set(Some(ThreadLocalMockClock::new(advanced)?));
-                Ok(())
-            })
-            .map_err(|_| SslMockClockError::ThreadLocalUnavailable)?
-    }
-
-    /// Configures whether this context uses the mock clock for the current thread.
-    ///
-    /// All contexts configured this way on a thread share the same clock. Connections must be used
-    /// on the thread where the clock was set and advanced. Enabling the clock fails without
-    /// changing the context if the clock has not been set. Disabling the clock always succeeds.
-    pub fn use_thread_local_mock_clock(&mut self, enabled: bool) -> Result<(), SslMockClockError> {
-        if enabled {
-            let is_set = THREAD_LOCAL_MOCK_CLOCK
-                .try_with(|clock| clock.get().is_some())
-                .map_err(|_| SslMockClockError::ThreadLocalUnavailable)?;
-            if !is_set {
-                return Err(SslMockClockError::ClockNotSet);
-            }
-        }
-
-        unsafe {
-            ffi::SSL_CTX_set_current_time_cb(
-                self.as_ptr(),
-                enabled.then_some(raw_thread_local_mock_time),
-            )
-        };
-        Ok(())
     }
 
     /// Sets the lifetime, in seconds, of TLS 1.3 sessions created by this context.
