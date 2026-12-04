@@ -117,6 +117,7 @@ use crate::error::ErrorStack;
 mod macros;
 
 mod bio;
+mod cbb;
 #[macro_use]
 mod util;
 pub mod aead;

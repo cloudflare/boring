@@ -18,6 +18,8 @@
 use std::fmt;
 use std::mem::MaybeUninit;
 
+#[cfg(test)]
+use crate::cbb::Cbb;
 use crate::cvt;
 use crate::error::ErrorStack;
 use crate::ffi;
@@ -266,12 +268,7 @@ impl MlKem768PrivateKey {
             ffi::MLKEM768_public_from_private(parsed.as_mut_ptr(), &self.expanded);
 
             let mut bytes = [0u8; MlKem768PublicKey::PUBLIC_KEY_BYTES];
-            let mut cbb: MaybeUninit<ffi::CBB> = MaybeUninit::uninit();
-            cvt(ffi::CBB_init_fixed(
-                cbb.as_mut_ptr(),
-                bytes.as_mut_ptr(),
-                bytes.len(),
-            ))?;
+            let mut cbb = Cbb::new(&mut bytes);
             cvt(ffi::MLKEM768_marshal_public_key(
                 cbb.as_mut_ptr(),
                 parsed.as_ptr(),
@@ -471,12 +468,7 @@ impl MlKem1024PrivateKey {
             ffi::MLKEM1024_public_from_private(parsed.as_mut_ptr(), &self.expanded);
 
             let mut bytes = [0u8; MlKem1024PublicKey::PUBLIC_KEY_BYTES];
-            let mut cbb: MaybeUninit<ffi::CBB> = MaybeUninit::uninit();
-            cvt(ffi::CBB_init_fixed(
-                cbb.as_mut_ptr(),
-                bytes.as_mut_ptr(),
-                bytes.len(),
-            ))?;
+            let mut cbb = Cbb::new(&mut bytes);
             cvt(ffi::MLKEM1024_marshal_public_key(
                 cbb.as_mut_ptr(),
                 parsed.as_ptr(),
