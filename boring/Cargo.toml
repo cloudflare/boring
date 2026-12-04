@@ -22,7 +22,7 @@ default = []
 # Use a FIPS-validated version of BoringSSL.
 fips = ["boring-sys/fips"]
 
-# **DO NOT USE** This will be removed without warning in future releases.
+# Deprecated no-op retained for backwards compatibility.
 legacy-compat-deprecated = []
 
 # **DO NOT USE** This will be removed without warning in future releases.
