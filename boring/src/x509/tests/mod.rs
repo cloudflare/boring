@@ -27,6 +27,7 @@ fn fixture_verify_time() -> libc::time_t {
 }
 
 mod crl;
+mod path_len;
 mod trusted_first;
 
 fn pkey() -> PKey<Private> {
