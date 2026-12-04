@@ -1,10 +1,10 @@
 #![forbid(unsafe_op_in_unsafe_fn)]
 
 use super::{
-    AlpnError, CertificateCompressor, ClientHello, GetSessionPendingError, PrivateKeyMethod,
-    PrivateKeyMethodError, SelectCertAction, SelectCertError, SniError, Ssl, SslAlert, SslContext,
-    SslContextRef, SslInfoCallbackAlert, SslInfoCallbackMode, SslInfoCallbackValue, SslRef,
-    SslSession, SslSessionRef, SslSignatureAlgorithm, SslVerifyError,
+    AlpnError, AlpnProtocolList, CertificateCompressor, ClientHello, GetSessionPendingError,
+    PrivateKeyMethod, PrivateKeyMethodError, SelectCertAction, SelectCertError, SniError, Ssl,
+    SslAlert, SslContext, SslContextRef, SslInfoCallbackAlert, SslInfoCallbackMode,
+    SslInfoCallbackValue, SslRef, SslSession, SslSessionRef, SslSignatureAlgorithm, SslVerifyError,
 };
 use crate::error::ErrorStack;
 use crate::ffi;
@@ -343,12 +343,16 @@ pub(super) unsafe extern "C" fn raw_alpn_select<F>(
     _arg: *mut c_void,
 ) -> c_int
 where
-    F: for<'a> Fn(&mut SslRef, &'a [u8]) -> Result<&'a [u8], AlpnError> + 'static + Sync + Send,
+    F: for<'a> Fn(&mut SslRef, AlpnProtocolList<&'a [u8]>) -> Result<&'a [u8], AlpnError>
+        + 'static
+        + Sync
+        + Send,
 {
     // SAFETY: boring provides valid inputs.
     let ssl = unsafe { SslRef::from_ptr_mut(ssl) };
     // SAFETY: BoringSSL validates that the ALPN protocol list is non-empty.
     let protos = unsafe { slice::from_raw_parts(inbuf, inlen as usize) };
+    let protos = AlpnProtocolList::from_bytes_unchecked(protos);
     let out = unsafe { &mut *out };
     let outlen = unsafe { &mut *outlen };
 
