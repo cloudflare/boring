@@ -1562,6 +1562,18 @@ fn unknown_cipher_id() {
 }
 
 #[test]
+fn cipher_id_debug() {
+    assert_eq!(
+        format!("{:?}", SslCipherId::AES_128_GCM_SHA256),
+        "TLS_AES_128_GCM_SHA256"
+    );
+    assert_eq!(
+        format!("{:?}", SslCipherId::RSA_WITH_RC4_128_SHA),
+        "SslCipherId(0x0005)"
+    );
+}
+
+#[test]
 fn set_ssl_cipher_list() {
     let ctx = SslContext::builder(SslMethod::tls()).unwrap().build();
     let mut ssl = Ssl::new(&ctx).unwrap();

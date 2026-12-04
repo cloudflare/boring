@@ -2888,8 +2888,17 @@ impl ClientHello<'_> {
 
 /// The IANA protocol identifier of an SSL/TLS cipher suite.
 #[repr(transparent)]
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
 pub struct SslCipherId(u16);
+
+impl fmt::Debug for SslCipherId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.name() {
+            Some(name) => f.write_str(name),
+            None => write!(f, "SslCipherId({:#06x})", self.as_raw()),
+        }
+    }
+}
 
 impl SslCipherId {
     // BoringSSL no longer exposes constants for some disabled cipher suites,
