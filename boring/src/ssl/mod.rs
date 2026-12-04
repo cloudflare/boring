@@ -985,12 +985,15 @@ impl From<ClientHelloSigAlgsError> for AsyncSelectCertError {
 }
 
 /// A compliance policy.
+///
+/// See [`ssl_compliance_policy_t`].
+///
+/// [`ssl_compliance_policy_t`]: https://commondatastorage.googleapis.com/chromium-boringssl-docs/ssl.h.html#ssl_compliance_policy_t
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub struct CompliancePolicy(ffi::ssl_compliance_policy_t);
 
 impl CompliancePolicy {
     /// Does nothing, however setting this does not undo other policies, so trying to set this is an error.
-    #[cfg(not(feature = "legacy-compat-deprecated"))]
     pub const NONE: Self = Self(ffi::ssl_compliance_policy_t::ssl_compliance_policy_none);
 
     /// Configures a TLS connection to try and be compliant with NIST requirements, but does not guarantee success.
@@ -998,11 +1001,27 @@ impl CompliancePolicy {
     pub const FIPS_202205: Self =
         Self(ffi::ssl_compliance_policy_t::ssl_compliance_policy_fips_202205);
 
+    /// Configures TLS 1.2 and 1.3 for NIST requirements, including post-quantum key agreement.
+    /// This policy can be called even if Boring is not built with FIPS.
+    pub const FIPS_202609: Self =
+        Self(ffi::ssl_compliance_policy_t::ssl_compliance_policy_fips_202609);
+
     /// Partially configures a TLS connection to be compliant with WPA3. Callers must enforce certificate chain requirements themselves.
     /// Use of this policy is less secure than the default and not recommended.
-    #[cfg(not(feature = "legacy-compat-deprecated"))]
     pub const WPA3_192_202304: Self =
         Self(ffi::ssl_compliance_policy_t::ssl_compliance_policy_wpa3_192_202304);
+
+    /// Configures TLS 1.3 to prefer AES-256-GCM over AES-128-GCM and ChaCha20-Poly1305.
+    pub const CNSA_202407: Self =
+        Self(ffi::ssl_compliance_policy_t::ssl_compliance_policy_cnsa_202407);
+
+    /// Configures TLS 1.2 and 1.3 for CNSA 1.0 requirements, including ML-KEM-1024 key agreement.
+    pub const CNSA1_202603: Self =
+        Self(ffi::ssl_compliance_policy_t::ssl_compliance_policy_cnsa1_202603);
+
+    /// Configures TLS 1.3 for CNSA 2.0 requirements, including ML-KEM-1024 key agreement.
+    pub const CNSA2_202603: Self =
+        Self(ffi::ssl_compliance_policy_t::ssl_compliance_policy_cnsa2_202603);
 }
 
 // IANA assigned identifier of compression algorithm. See https://www.rfc-editor.org/rfc/rfc8879.html#name-compression-algorithms
