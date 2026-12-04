@@ -55,7 +55,6 @@
 use crate::ffi;
 use foreign_types::ForeignTypeRef;
 use openssl_macros::corresponds;
-use std::cmp;
 use std::ffi::c_int;
 use std::ptr;
 
@@ -377,7 +376,6 @@ unsafe impl Send for Cipher {}
 /// ```
 pub struct Crypter {
     ctx: *mut ffi::EVP_CIPHER_CTX,
-    block_size: usize,
 }
 
 unsafe impl Sync for Crypter {}
@@ -401,10 +399,7 @@ impl Crypter {
 
         unsafe {
             let ctx = cvt_p(ffi::EVP_CIPHER_CTX_new())?;
-            let crypter = Crypter {
-                ctx,
-                block_size: t.block_size(),
-            };
+            let crypter = Crypter { ctx };
 
             let mode = match mode {
                 Mode::Encrypt => 1,
@@ -535,31 +530,26 @@ impl Crypter {
     /// The number of bytes written to `output` is returned. Note that this may
     /// not be equal to the length of `input`.
     ///
-    /// # Panics
-    ///
-    /// Panics for stream ciphers if `output.len() < input.len()`.
-    ///
-    /// Panics for block ciphers if `output.len() < input.len() + block_size`,
-    /// where `block_size` is the block size of the cipher (see `Cipher::block_size`).
+    /// Returns an error if `output` is too small to hold all output that may be
+    /// produced from this update.
     pub fn update(&mut self, input: &[u8], output: &mut [u8]) -> Result<usize, ErrorStack> {
         unsafe {
-            let block_size = if self.block_size > 1 {
-                self.block_size
-            } else {
-                0
-            };
-            assert!(output.len() >= input.len() + block_size);
-            let mut outl = try_int(output.len())?;
+            let max_output = ffi::EVP_CIPHER_CTX_max_next_update(self.ctx, input.len());
+            if output.len() < max_output {
+                return Err(ErrorStack::internal_error_str("output buffer too small"));
+            }
+            let mut outl = 0;
 
-            cvt(ffi::EVP_CipherUpdate(
+            cvt(ffi::EVP_CipherUpdate_ex(
                 self.ctx,
                 output.as_mut_ptr(),
                 &mut outl,
+                output.len(),
                 input.as_ptr(),
-                try_int(input.len())?,
+                input.len(),
             ))?;
 
-            Ok(outl as usize)
+            Ok(outl)
         }
     }
 
@@ -570,24 +560,24 @@ impl Crypter {
     ///
     /// `update` should not be called after this method.
     ///
-    /// # Panics
-    ///
-    /// Panics for block ciphers if `output.len() < block_size`,
-    /// where `block_size` is the block size of the cipher (see `Cipher::block_size`).
+    /// Returns an error if `output` is too small to hold all output that may be
+    /// produced by finalizing the cipher.
     pub fn finalize(&mut self, output: &mut [u8]) -> Result<usize, ErrorStack> {
         unsafe {
-            if self.block_size > 1 {
-                assert!(output.len() >= self.block_size);
+            let max_output = ffi::EVP_CIPHER_CTX_max_final(self.ctx);
+            if output.len() < max_output {
+                return Err(ErrorStack::internal_error_str("output buffer too small"));
             }
-            let mut outl = cmp::min(output.len(), c_int::MAX as usize) as c_int;
+            let mut outl = 0;
 
-            cvt(ffi::EVP_CipherFinal_ex(
+            cvt(ffi::EVP_CipherFinal_ex2(
                 self.ctx,
                 output.as_mut_ptr(),
                 &mut outl,
+                output.len(),
             ))?;
 
-            Ok(outl as usize)
+            Ok(outl)
         }
     }
 
@@ -780,6 +770,46 @@ mod tests {
         assert_eq!(c.update(&[0u8; 15], &mut [0u8; 15]).unwrap(), 15);
         assert_eq!(c.update(&[0u8; 1], &mut [0u8; 1]).unwrap(), 1);
         assert_eq!(c.finalize(&mut [0u8; 0]).unwrap(), 0);
+    }
+
+    #[test]
+    fn test_block_cipher_fragmented_output() {
+        let key = [0u8; 16];
+        let plaintext = [0u8; 16];
+        let mut ciphertext = [0u8; 16];
+        let mut c = Crypter::new(Cipher::aes_128_ecb(), Mode::Encrypt, &key, None).unwrap();
+        c.pad(false);
+
+        assert_eq!(c.update(&plaintext[..15], &mut []).unwrap(), 0);
+        assert_eq!(c.update(&plaintext[15..], &mut ciphertext).unwrap(), 16);
+        assert_eq!(c.finalize(&mut []).unwrap(), 0);
+
+        let mut decrypted = [0u8; 16];
+        let mut c = Crypter::new(Cipher::aes_128_ecb(), Mode::Decrypt, &key, None).unwrap();
+        c.pad(false);
+
+        assert_eq!(c.update(&ciphertext[..15], &mut []).unwrap(), 0);
+        assert_eq!(c.update(&ciphertext[15..], &mut decrypted).unwrap(), 16);
+        assert_eq!(c.finalize(&mut []).unwrap(), 0);
+        assert_eq!(decrypted, plaintext);
+    }
+
+    #[test]
+    fn test_small_output_returns_error() {
+        let key = [0u8; 16];
+        let input = [0u8; 16];
+        let mut output = [0u8; 16];
+        let mut c = Crypter::new(Cipher::aes_128_ecb(), Mode::Encrypt, &key, None).unwrap();
+        c.pad(false);
+
+        let error = c.update(&input, &mut output[..15]).unwrap_err();
+        assert!(error.to_string().contains("output buffer too small"));
+        assert_eq!(c.update(&input, &mut output).unwrap(), 16);
+
+        let mut c = Crypter::new(Cipher::aes_128_ecb(), Mode::Encrypt, &key, None).unwrap();
+        let error = c.finalize(&mut output[..15]).unwrap_err();
+        assert!(error.to_string().contains("output buffer too small"));
+        assert_eq!(c.finalize(&mut output).unwrap(), 16);
     }
 
     // Test vectors from FIPS-197:
