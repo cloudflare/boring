@@ -47,10 +47,7 @@ fn trust_anchor_id_list_encodes_ids() {
 
     assert_eq!(list.as_bytes(), &[1, 1, 2, 2, 2]);
     assert_eq!((&list).into_iter().collect::<Vec<_>>(), ids);
-    assert_eq!(
-        format!("{list:?}"),
-        "TrustAnchorIdList { ids: [[1], [2, 2]] }"
-    );
+    assert_eq!(format!("{list:?}"), "TrustAnchorIdList { ids: [1, 2.2] }");
 }
 
 #[test]
@@ -68,10 +65,7 @@ fn trust_anchor_id_list_from_bytes_borrows() {
 
     assert_eq!(ids.as_bytes(), bytes);
     assert_eq!(ids.as_bytes().as_ptr(), bytes.as_ptr());
-    assert_eq!(
-        format!("{ids:?}"),
-        "TrustAnchorIdList { ids: [[1], [2, 2]] }"
-    );
+    assert_eq!(format!("{ids:?}"), "TrustAnchorIdList { ids: [1, 2.2] }");
 }
 
 #[test]
@@ -96,7 +90,34 @@ fn trust_anchor_id_list_from_bytes_unchecked_stops_at_malformed_id() {
     assert_eq!((&ids).into_iter().collect::<Vec<_>>(), &[&[9][..]]);
     assert_eq!(
         format!("{ids:?}"),
-        "TrustAnchorIdList { ids: [[9]], trailing: [2, 8] }"
+        r#"TrustAnchorIdList { ids: [9], trailing: b"\x02\x08" }"#
+    );
+}
+
+#[test]
+fn trust_anchor_id_list_debug_formats_relative_oids() {
+    let ids = TrustAnchorIdList::new(&[&[0x81, 0xfd, 0x59, 0x01][..]]).unwrap();
+
+    assert_eq!(format!("{ids:?}"), "TrustAnchorIdList { ids: [32473.1] }");
+}
+
+#[test]
+fn trust_anchor_id_list_debug_falls_back_for_invalid_relative_oid() {
+    let ids = TrustAnchorIdList::from_bytes_unchecked(&[1, 0x80]);
+
+    assert_eq!(
+        format!("{ids:?}"),
+        r#"TrustAnchorIdList { ids: [InvalidRelativeOid(b"\x80")] }"#
+    );
+}
+
+#[test]
+fn trust_anchor_id_list_debug_recovers_after_invalid_relative_oid() {
+    let ids = TrustAnchorIdList::from_bytes_unchecked(&[1, 0x80, 1, 9]);
+
+    assert_eq!(
+        format!("{ids:?}"),
+        r#"TrustAnchorIdList { ids: [InvalidRelativeOid(b"\x80"), 9] }"#
     );
 }
 

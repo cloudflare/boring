@@ -17,6 +17,7 @@
 use std::fmt;
 use std::mem::MaybeUninit;
 
+use crate::cbb::VecCbb;
 use crate::cvt;
 use crate::error::ErrorStack;
 use crate::ffi;
@@ -376,13 +377,9 @@ impl MlDsaPublicKey {
     pub fn to_bytes(&self) -> Result<Vec<u8>, ErrorStack> {
         unsafe {
             ffi::init();
-            let mut bytes = vec![0u8; self.algorithm.public_key_bytes()];
-            let mut cbb: MaybeUninit<ffi::CBB> = MaybeUninit::uninit();
-            cvt(ffi::CBB_init_fixed(
-                cbb.as_mut_ptr(),
-                bytes.as_mut_ptr(),
-                bytes.len(),
-            ))?;
+            let public_key_bytes = self.algorithm.public_key_bytes();
+            let mut bytes = Vec::with_capacity(public_key_bytes);
+            let mut cbb = VecCbb::new(&mut bytes, public_key_bytes);
             match &self.inner {
                 PublicKeyInner::MlDsa44(key) => {
                     cvt(ffi::MLDSA44_marshal_public_key(
@@ -403,6 +400,8 @@ impl MlDsaPublicKey {
                     ))?;
                 }
             }
+            let written = cbb.finish();
+            debug_assert_eq!(written, public_key_bytes);
             Ok(bytes)
         }
     }
