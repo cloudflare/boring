@@ -3050,8 +3050,30 @@ impl ClientHello<'_> {
 
 /// The IANA protocol identifier of an SSL/TLS cipher suite.
 #[repr(transparent)]
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
 pub struct SslCipherId(u16);
+
+impl fmt::Debug for SslCipherId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let name = self.name().or(match *self {
+            Self::RSA_WITH_RC4_128_SHA => Some("RC4-SHA"),
+            Self::ECDHE_RSA_WITH_RC4_128_SHA => Some("ECDHE-RSA-RC4-SHA"),
+            Self::ECDHE_RSA_WITH_3DES_EDE_CBC_SHA => Some("ECDHE-RSA-DES-CBC3-SHA"),
+            Self::RSA_WITH_AES_256_CBC_SHA256 => Some("AES256-SHA256"),
+            Self::ECDHE_RSA_WITH_AES_256_CBC_SHA384 => Some("ECDHE-RSA-AES256-SHA384"),
+            Self::RSA_WITH_AES_128_CBC_SHA256 => Some("AES128-SHA256"),
+            Self::ECDHE_ECDSA_WITH_RC4_128_SHA => Some("ECDHE-ECDSA-RC4-SHA"),
+            Self::ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA => Some("ECDHE-ECDSA-DES-CBC3-SHA"),
+            Self::ECDHE_ECDSA_WITH_AES_256_CBC_SHA384 => Some("ECDHE-ECDSA-AES256-SHA384"),
+            _ => None,
+        });
+
+        match name {
+            Some(name) => f.write_str(name),
+            None => write!(f, "SslCipherId({:#06x})", self.as_raw()),
+        }
+    }
+}
 
 impl SslCipherId {
     // BoringSSL no longer exposes constants for some disabled cipher suites,
