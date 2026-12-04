@@ -1967,6 +1967,33 @@ fn test_ssl_set_compliance() {
 }
 
 #[test]
+fn test_all_compliance_policies() {
+    for policy in [
+        CompliancePolicy::FIPS_202205,
+        CompliancePolicy::FIPS_202609,
+        CompliancePolicy::WPA3_192_202304,
+        CompliancePolicy::CNSA_202407,
+        CompliancePolicy::CNSA1_202603,
+        CompliancePolicy::CNSA2_202603,
+    ] {
+        let mut ctx_builder = SslContext::builder(SslMethod::tls()).unwrap();
+        ctx_builder.set_compliance_policy(policy).unwrap();
+        assert_eq!(
+            unsafe { crate::ffi::SSL_CTX_get_compliance_policy(ctx_builder.as_ptr()) },
+            policy.0
+        );
+
+        let ctx = SslContext::builder(SslMethod::tls()).unwrap().build();
+        let mut ssl = Ssl::new(&ctx).unwrap();
+        ssl.set_compliance_policy(policy).unwrap();
+        assert_eq!(
+            unsafe { crate::ffi::SSL_get_compliance_policy(ssl.as_ptr()) },
+            policy.0
+        );
+    }
+}
+
+#[test]
 fn ex_data_drop() {
     use crate::ssl::SslContextBuilder;
     use std::sync::atomic::AtomicU32;
