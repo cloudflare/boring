@@ -1563,6 +1563,49 @@ fn unknown_cipher_id() {
 }
 
 #[test]
+fn cipher_id_debug() {
+    assert_eq!(
+        format!("{:?}", SslCipherId::AES_128_GCM_SHA256),
+        "TLS_AES_128_GCM_SHA256"
+    );
+
+    for (id, name) in [
+        (SslCipherId::RSA_WITH_RC4_128_SHA, "RC4-SHA"),
+        (SslCipherId::ECDHE_RSA_WITH_RC4_128_SHA, "ECDHE-RSA-RC4-SHA"),
+        (
+            SslCipherId::ECDHE_RSA_WITH_3DES_EDE_CBC_SHA,
+            "ECDHE-RSA-DES-CBC3-SHA",
+        ),
+        (SslCipherId::RSA_WITH_AES_256_CBC_SHA256, "AES256-SHA256"),
+        (
+            SslCipherId::ECDHE_RSA_WITH_AES_256_CBC_SHA384,
+            "ECDHE-RSA-AES256-SHA384",
+        ),
+        (SslCipherId::RSA_WITH_AES_128_CBC_SHA256, "AES128-SHA256"),
+        (
+            SslCipherId::ECDHE_ECDSA_WITH_RC4_128_SHA,
+            "ECDHE-ECDSA-RC4-SHA",
+        ),
+        (
+            SslCipherId::ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA,
+            "ECDHE-ECDSA-DES-CBC3-SHA",
+        ),
+        (
+            SslCipherId::ECDHE_ECDSA_WITH_AES_256_CBC_SHA384,
+            "ECDHE-ECDSA-AES256-SHA384",
+        ),
+    ] {
+        assert_eq!(id.name(), None);
+        assert_eq!(format!("{id:?}"), name);
+    }
+
+    assert_eq!(
+        format!("{:?}", SslCipherId::from_raw(u16::MAX)),
+        "SslCipherId(0xffff)"
+    );
+}
+
+#[test]
 fn set_ssl_cipher_list() {
     let ctx = SslContext::builder(SslMethod::tls()).unwrap().build();
     let mut ssl = Ssl::new(&ctx).unwrap();
