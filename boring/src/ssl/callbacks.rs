@@ -7,6 +7,7 @@ use super::{
     SslInfoCallbackValue, SslMessage, SslRef, SslSession, SslSessionRef, SslSignatureAlgorithm,
     SslVerifyError,
 };
+use crate::cbb::CbbRef;
 use crate::error::ErrorStack;
 use crate::ffi;
 use crate::hmac::HmacCtxRef;
@@ -707,8 +708,9 @@ where
 
     // SAFETY: BoringSSL passes a span backed by the certificate message.
     let input_slice = unsafe { slice::from_raw_parts(input, input_len) };
-    let mut writer = CryptoByteBuilder::from_ptr(out);
-    if compressor.compress(input_slice, &mut writer).is_err() {
+    // SAFETY: BoringSSL provides a unique CBB for the duration of the callback.
+    let writer = unsafe { CbbRef::from_ptr_mut(out) };
+    if compressor.compress(input_slice, writer).is_err() {
         return 0;
     }
 
@@ -757,32 +759,6 @@ where
 
     unsafe { *out = crypto_buffer };
     1
-}
-
-struct CryptoByteBuilder<'a>(*mut ffi::CBB, std::marker::PhantomData<&'a [u8]>);
-
-impl CryptoByteBuilder<'_> {
-    fn from_ptr(ptr: *mut ffi::CBB) -> Self {
-        Self(ptr, Default::default())
-    }
-}
-
-impl std::io::Write for CryptoByteBuilder<'_> {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        let success = unsafe { ffi::CBB_add_bytes(self.0, buf.as_ptr(), buf.len()) == 1 };
-        if !success {
-            return Err(std::io::Error::other("CBB_add_bytes failed"));
-        }
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        let success = unsafe { ffi::CBB_flush(self.0) == 1 };
-        if !success {
-            return Err(std::io::Error::other("CBB_flush failed"));
-        }
-        Ok(())
-    }
 }
 
 struct CryptoBufferBuilder<'a> {

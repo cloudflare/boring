@@ -1,5 +1,7 @@
 use super::{SslContextBuilder, SslRef};
+use crate::cbb::VecCbb;
 use crate::error::ErrorStack;
+use crate::util::DebugBytes;
 use crate::{cvt, ffi};
 use foreign_types::ForeignTypeRef;
 use openssl_macros::corresponds;
@@ -26,7 +28,7 @@ impl<T: AsRef<[u8]>> fmt::Debug for TrustAnchorIdList<T> {
         debug.field("ids", &ids);
         let trailing = ids.0.borrow().inner;
         if !trailing.is_empty() {
-            debug.field("trailing", &trailing);
+            debug.field("trailing", &DebugBytes::new(trailing));
         }
         debug.finish()
     }
@@ -36,9 +38,38 @@ struct DebugIds<'a>(RefCell<TrustAnchorIdListIter<'a>>);
 
 impl fmt::Debug for DebugIds<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_list()
-            .entries(self.0.borrow_mut().by_ref())
-            .finish()
+        let capacity = usize::from(u8::MAX) * 4;
+        let mut text = Vec::with_capacity(capacity);
+        let mut cbb = VecCbb::new(&mut text, capacity);
+        let mut debug = f.debug_list();
+
+        for id in self.0.borrow_mut().by_ref() {
+            cbb.clear();
+            if cbb.push_asn1_relative_oid_from_der_to_text(id).is_ok() {
+                debug.entry(&DebugRelativeOid(cbb.as_bytes()));
+            } else {
+                debug.entry(&InvalidRelativeOid(DebugBytes::new(id)));
+            }
+        }
+
+        debug.finish()
+    }
+}
+
+struct DebugRelativeOid<'a>(&'a [u8]);
+
+impl fmt::Debug for DebugRelativeOid<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let text = std::str::from_utf8(self.0).expect("relative OID text is ASCII");
+        f.write_str(text)
+    }
+}
+
+struct InvalidRelativeOid<'a>(DebugBytes<'a>);
+
+impl fmt::Debug for InvalidRelativeOid<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("InvalidRelativeOid").field(&self.0).finish()
     }
 }
 
