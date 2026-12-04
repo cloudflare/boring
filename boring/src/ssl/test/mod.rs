@@ -19,7 +19,7 @@ use crate::ssl::{
     self, ExtensionType, ShutdownResult, ShutdownState, SniError, Ssl, SslAcceptor,
     SslAcceptorBuilder, SslAlert, SslCipher, SslCipherId, SslConnector, SslContext, SslFiletype,
     SslInfoCallbackMode, SslMethod, SslOptions, SslRef, SslSignatureAlgorithm, SslStream,
-    SslVerifyMode, WireSignatureAlgorithm,
+    SslVerifyMode, Tls13CipherList, WireSignatureAlgorithm,
 };
 use crate::ssl::{HandshakeError, SslVersion};
 use crate::x509::store::X509StoreBuilder;
@@ -1559,6 +1559,91 @@ fn psk_cipher_ids() {
 #[test]
 fn unknown_cipher_id() {
     assert_eq!(SslCipherId::from_raw(u16::MAX).name(), None);
+}
+
+#[test]
+fn cipher_id_debug() {
+    assert_eq!(
+        format!("{:?}", SslCipherId::AES_128_GCM_SHA256),
+        "TLS_AES_128_GCM_SHA256"
+    );
+    assert_eq!(
+        format!("{:?}", SslCipherId::RSA_WITH_RC4_128_SHA),
+        "SslCipherId(0x0005)"
+    );
+}
+
+#[test]
+fn tls13_cipher_list_debug() {
+    let list = Tls13CipherList::new(&[
+        &[],
+        &[SslCipherId::AES_256_GCM_SHA384],
+        &[
+            SslCipherId::AES_128_GCM_SHA256,
+            SslCipherId::CHACHA20_POLY1305_SHA256,
+        ],
+    ]);
+
+    assert_eq!(list.len(), 3);
+    assert!(!list.is_empty());
+    assert_eq!(
+        format!("{list:?}"),
+        "Tls13CipherList { groups: [[TLS_AES_256_GCM_SHA384], [TLS_AES_128_GCM_SHA256, TLS_CHACHA20_POLY1305_SHA256]] }"
+    );
+
+    let list = Tls13CipherList::default();
+    assert!(list.is_empty());
+    assert_eq!(format!("{list:?}"), "Tls13CipherList { groups: [] }");
+}
+
+#[test]
+fn set_tls13_cipher_list() {
+    let server_ciphers = Tls13CipherList::new(&[&[
+        SslCipherId::AES_128_GCM_SHA256,
+        SslCipherId::AES_256_GCM_SHA384,
+    ]]);
+    let mut server = Server::builder();
+    server
+        .ctx()
+        .set_min_proto_version(Some(SslVersion::TLS1_3))
+        .unwrap();
+    server.ctx().set_tls13_cipher_list(&server_ciphers).unwrap();
+    let server = server.build();
+
+    let client_ciphers = Tls13CipherList::new(&[
+        &[SslCipherId::AES_256_GCM_SHA384],
+        &[SslCipherId::AES_128_GCM_SHA256],
+    ]);
+    let mut client = server.client().build().builder();
+    client
+        .ssl()
+        .set_min_proto_version(Some(SslVersion::TLS1_3))
+        .unwrap();
+    client.ssl().set_tls13_cipher_list(&client_ciphers).unwrap();
+
+    let stream = client.connect();
+    assert_eq!(
+        stream.ssl().current_cipher().unwrap().id(),
+        SslCipherId::AES_256_GCM_SHA384
+    );
+}
+
+#[test]
+fn reject_invalid_tls13_cipher_list() {
+    let mut ctx = SslContext::builder(SslMethod::tls()).unwrap();
+
+    let duplicate = Tls13CipherList::new(&[&[
+        SslCipherId::AES_128_GCM_SHA256,
+        SslCipherId::AES_128_GCM_SHA256,
+    ]]);
+    assert!(ctx.set_tls13_cipher_list(&duplicate).is_err());
+
+    let legacy = Tls13CipherList::new(&[&[SslCipherId::ECDHE_RSA_WITH_AES_128_GCM_SHA256]]);
+    assert!(ctx.set_tls13_cipher_list(&legacy).is_err());
+
+    assert!(ctx
+        .set_tls13_cipher_list(&Tls13CipherList::default())
+        .is_ok());
 }
 
 #[test]
