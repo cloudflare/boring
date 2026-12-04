@@ -28,6 +28,7 @@ use crate::x509::{X509Name, X509};
 
 use super::CompliancePolicy;
 
+mod alpn;
 mod cert_compressor;
 pub(crate) mod cert_fixture;
 mod cert_verify;
@@ -349,68 +350,6 @@ fn test_dtls_1_3_version() {
     assert_eq!(version_str, "DTLSv1.3");
 
     guard.join().unwrap();
-}
-
-/// Tests that when the `SslStream` is created as a server stream, the protocols
-/// are correctly advertised to the client.
-#[test]
-fn test_alpn_server_advertise_multiple() {
-    let mut server = Server::builder();
-    server.ctx().set_alpn_select_callback(|_, client| {
-        ssl::select_next_proto(b"\x08http/1.1\x08spdy/3.1", client).ok_or(ssl::AlpnError::NOACK)
-    });
-    let server = server.build();
-
-    let mut client = server.client();
-    client.ctx().set_alpn_protos(b"\x08spdy/3.1").unwrap();
-    let s = client.connect();
-    assert_eq!(s.ssl().selected_alpn_protocol(), Some(&b"spdy/3.1"[..]));
-}
-
-#[test]
-fn test_alpn_server_select_none_fatal() {
-    let mut server = Server::builder();
-    server.ctx().set_alpn_select_callback(|_, client| {
-        ssl::select_next_proto(b"\x08http/1.1\x08spdy/3.1", client)
-            .ok_or(ssl::AlpnError::ALERT_FATAL)
-    });
-    server.should_error();
-    let server = server.build();
-
-    let mut client = server.client();
-    client.ctx().set_alpn_protos(b"\x06http/2").unwrap();
-    client.connect_err();
-}
-
-#[test]
-fn test_alpn_server_select_none() {
-    let mut server = Server::builder();
-    server.ctx().set_alpn_select_callback(|_, client| {
-        ssl::select_next_proto(b"\x08http/1.1\x08spdy/3.1", client).ok_or(ssl::AlpnError::NOACK)
-    });
-    let server = server.build();
-
-    let mut client = server.client();
-    client.ctx().set_alpn_protos(b"\x06http/2").unwrap();
-    let s = client.connect();
-    assert_eq!(None, s.ssl().selected_alpn_protocol());
-}
-
-#[test]
-fn test_empty_alpn() {
-    assert_eq!(ssl::select_next_proto(b"", b""), None);
-    assert_eq!(ssl::select_next_proto(b"", b"\x08http/1.1"), None);
-    assert_eq!(ssl::select_next_proto(b"\x08http/1.1", b""), None);
-}
-
-#[test]
-fn test_alpn_server_unilateral() {
-    let server = Server::builder().build();
-
-    let mut client = server.client();
-    client.ctx().set_alpn_protos(b"\x06http/2").unwrap();
-    let s = client.connect();
-    assert_eq!(None, s.ssl().selected_alpn_protocol());
 }
 
 #[test]

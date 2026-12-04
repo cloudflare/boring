@@ -103,6 +103,7 @@ use crate::x509::{
 use crate::{cvt, cvt_0i, cvt_n, cvt_p, init};
 use crate::{ffi, free_data_box};
 
+pub use self::alpn::{AlpnProtocolList, AlpnProtocolListError, AlpnProtocolListIter};
 pub use self::async_callbacks::{
     AsyncPrivateKeyMethod, AsyncPrivateKeyMethodError, AsyncSelectCertError, BoxCustomVerifyFinish,
     BoxCustomVerifyFuture, BoxGetSessionFinish, BoxGetSessionFuture, BoxPrivateKeyMethodFinish,
@@ -117,6 +118,7 @@ pub use self::credential::{SslCredential, SslCredentialBuilder, SslCredentialRef
 pub use self::ech::{SslEchKeys, SslEchKeysRef};
 pub use self::error::{Error, ErrorCode, HandshakeError};
 
+mod alpn;
 mod async_callbacks;
 mod bio;
 mod callbacks;
@@ -1838,7 +1840,19 @@ impl SslContextBuilder {
         }
     }
 
-    /// Sets the protocols to sent to the server for Application Layer Protocol Negotiation (ALPN).
+    /// Sets the protocols to send to the server for Application Layer Protocol Negotiation (ALPN).
+    ///
+    /// The protocols are ordered by preference.
+    #[corresponds(SSL_CTX_set_alpn_protos)]
+    pub fn set_alpn_protocol_list(
+        &mut self,
+        protocols: &AlpnProtocolList<impl AsRef<[u8]>>,
+    ) -> Result<(), ErrorStack> {
+        self.set_alpn_protos(protocols.as_bytes())
+    }
+
+    /// Sets the serialized protocols to send to the server for Application Layer Protocol
+    /// Negotiation (ALPN).
     ///
     /// The input must be in ALPN "wire format". It consists of a sequence of supported protocol
     /// names prefixed by their byte length. For example, the protocol list consisting of `spdy/1`
@@ -1877,6 +1891,30 @@ impl SslContextBuilder {
         }
     }
 
+    /// Sets the callback used by a server to select a protocol from an [`AlpnProtocolList`].
+    ///
+    /// The callback is provided with the client's validated protocol list. It should return one of
+    /// those protocols on success. [`AlpnProtocolList::select_input_preferred`] and
+    /// [`AlpnProtocolList::select_list_preferred`] implement client- and server-preference
+    /// selection, respectively.
+    #[corresponds(SSL_CTX_set_alpn_select_cb)]
+    pub fn set_alpn_protocol_list_callback<F>(&mut self, callback: F)
+    where
+        F: for<'a> Fn(&mut SslRef, AlpnProtocolList<&'a [u8]>) -> Result<&'a [u8], AlpnError>
+            + 'static
+            + Sync
+            + Send,
+    {
+        unsafe {
+            self.replace_ex_data(SslContext::cached_ex_index::<F>(), callback);
+            ffi::SSL_CTX_set_alpn_select_cb(
+                self.as_ptr(),
+                Some(callbacks::raw_alpn_select::<F>),
+                ptr::null_mut(),
+            );
+        }
+    }
+
     /// Sets the callback used by a server to select a protocol for Application Layer Protocol
     /// Negotiation (ALPN).
     ///
@@ -1892,14 +1930,9 @@ impl SslContextBuilder {
     where
         F: for<'a> Fn(&mut SslRef, &'a [u8]) -> Result<&'a [u8], AlpnError> + 'static + Sync + Send,
     {
-        unsafe {
-            self.replace_ex_data(SslContext::cached_ex_index::<F>(), callback);
-            ffi::SSL_CTX_set_alpn_select_cb(
-                self.as_ptr(),
-                Some(callbacks::raw_alpn_select::<F>),
-                ptr::null_mut(),
-            );
-        }
+        self.set_alpn_protocol_list_callback(move |ssl, protocols| {
+            callback(ssl, protocols.into_bytes())
+        });
     }
 
     /// Sets a callback that is called before most ClientHello processing and before the decision whether
@@ -3709,6 +3742,17 @@ impl SslRef {
     #[corresponds(SSL_set_permute_extensions)]
     pub fn set_permute_extensions(&mut self, enabled: bool) {
         unsafe { ffi::SSL_set_permute_extensions(self.as_ptr(), enabled as _) }
+    }
+
+    /// Like [`SslContextBuilder::set_alpn_protocol_list`].
+    ///
+    /// [`SslContextBuilder::set_alpn_protocol_list`]: struct.SslContextBuilder.html#method.set_alpn_protocol_list
+    #[corresponds(SSL_set_alpn_protos)]
+    pub fn set_alpn_protocol_list(
+        &mut self,
+        protocols: &AlpnProtocolList<impl AsRef<[u8]>>,
+    ) -> Result<(), ErrorStack> {
+        self.set_alpn_protos(protocols.as_bytes())
     }
 
     /// Like [`SslContextBuilder::set_alpn_protos`].
