@@ -34,6 +34,7 @@ pub(crate) mod cert_fixture;
 mod cert_verify;
 mod custom_verify;
 mod ech;
+mod mock_clock;
 mod private_key_method;
 mod scts;
 mod server;

@@ -337,38 +337,6 @@ fn connect_with_session(
 }
 
 #[test]
-fn session_psk_dhe_timeout() {
-    const TIMEOUT: u32 = 1234;
-
-    let mut server = Server::builder();
-    server
-        .ctx()
-        .set_min_proto_version(Some(SslVersion::TLS1_3))
-        .unwrap();
-    server.ctx().set_session_psk_dhe_timeout(TIMEOUT);
-    let server = server.build();
-
-    let sessions = Arc::new(Mutex::new(Vec::new()));
-    let mut client = server.client();
-    client
-        .ctx()
-        .set_session_cache_mode(SslSessionCacheMode::CLIENT);
-    let callback_sessions = sessions.clone();
-    client.ctx().set_new_session_callback(move |_, session| {
-        callback_sessions.lock().unwrap().push(session);
-    });
-
-    client.connect();
-
-    let sessions = sessions.lock().unwrap();
-    assert!(!sessions.is_empty());
-    for session in &*sessions {
-        assert!(session.ticket().is_some());
-        assert_eq!(session.timeout(), TIMEOUT);
-    }
-}
-
-#[test]
 fn new_get_session_callback() {
     new_get_session_callback_impl(false);
 }
