@@ -1883,6 +1883,26 @@ impl SslContextBuilder {
         }
     }
 
+    /// Sets the preferred TLS 1.3 cipher suites.
+    ///
+    /// An empty list restores BoringSSL's built-in preference order.
+    #[corresponds(SSL_CTX_set1_tls13_ciphers)]
+    pub fn set_tls13_cipher_list(
+        &mut self,
+        cipher_list: &Tls13CipherList,
+    ) -> Result<(), ErrorStack> {
+        // SAFETY: SslCipherId is transparent over u16, both arrays have cipher_list.len()
+        // elements, and BoringSSL copies their contents before returning.
+        unsafe {
+            cvt(ffi::SSL_CTX_set1_tls13_ciphers(
+                self.as_ptr(),
+                cipher_list.cipher_ids.as_ptr().cast(),
+                cipher_list.flags.as_ptr(),
+                cipher_list.len(),
+            ))
+        }
+    }
+
     /// Gets the list of supported ciphers for protocols before TLSv1.3.
     ///
     /// See [`ciphers`] for details on the format
@@ -3144,6 +3164,83 @@ impl From<SslCipherId> for u16 {
     }
 }
 
+/// An ordered list of TLS 1.3 cipher suite preference groups.
+///
+/// Groups are ordered from most to least preferred. Cipher suites within the same group have equal
+/// preference, allowing a server to select between them using the client's preference order.
+#[derive(Clone, Default, Eq, PartialEq)]
+pub struct Tls13CipherList {
+    cipher_ids: Vec<SslCipherId>,
+    flags: Vec<u32>,
+}
+
+impl Tls13CipherList {
+    const EQUAL_PREFERENCE_WITH_NEXT: u32 = ffi::SSL_CIPHER_FLAG_EQUAL_PREFERENCE_WITH_NEXT as u32;
+
+    /// Creates a cipher list from preference groups.
+    ///
+    /// Empty groups are ignored. BoringSSL validates the cipher suite IDs when the list is applied
+    /// to an SSL context or connection.
+    #[must_use]
+    pub fn new(groups: &[&[SslCipherId]]) -> Self {
+        let len = groups.iter().map(|group| group.len()).sum();
+        let mut cipher_ids = Vec::with_capacity(len);
+        let mut flags = Vec::with_capacity(len);
+
+        for group in groups {
+            for (index, cipher_id) in group.iter().copied().enumerate() {
+                cipher_ids.push(cipher_id);
+                flags.push(if index + 1 == group.len() {
+                    0
+                } else {
+                    Self::EQUAL_PREFERENCE_WITH_NEXT
+                });
+            }
+        }
+
+        Self { cipher_ids, flags }
+    }
+
+    /// Returns the number of cipher suites in the list.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.cipher_ids.len()
+    }
+
+    /// Returns whether the list contains no cipher suites.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.cipher_ids.is_empty()
+    }
+}
+
+impl fmt::Debug for Tls13CipherList {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Tls13CipherList")
+            .field("groups", &Tls13CipherGroupsDebug(self))
+            .finish()
+    }
+}
+
+struct Tls13CipherGroupsDebug<'a>(&'a Tls13CipherList);
+
+impl fmt::Debug for Tls13CipherGroupsDebug<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut list = f.debug_list();
+        let mut group_start = 0;
+
+        for (index, flag) in self.0.flags.iter().enumerate() {
+            if flag & Tls13CipherList::EQUAL_PREFERENCE_WITH_NEXT == 0 {
+                list.entry(&&self.0.cipher_ids[group_start..=index]);
+                group_start = index + 1;
+            }
+        }
+
+        debug_assert_eq!(group_start, self.0.cipher_ids.len());
+        list.finish()
+    }
+}
+
 /// Information about a cipher.
 #[derive(Clone, Copy)]
 pub struct SslCipher(&'static SslCipherRef);
@@ -3724,6 +3821,26 @@ impl SslRef {
             cvt(ffi::SSL_set_strict_cipher_list(
                 self.as_ptr(),
                 cipher_list.as_ptr(),
+            ))
+        }
+    }
+
+    /// Sets the preferred TLS 1.3 cipher suites.
+    ///
+    /// An empty list restores BoringSSL's built-in preference order.
+    #[corresponds(SSL_set1_tls13_ciphers)]
+    pub fn set_tls13_cipher_list(
+        &mut self,
+        cipher_list: &Tls13CipherList,
+    ) -> Result<(), ErrorStack> {
+        // SAFETY: SslCipherId is transparent over u16, both arrays have cipher_list.len()
+        // elements, and BoringSSL copies their contents before returning.
+        unsafe {
+            cvt(ffi::SSL_set1_tls13_ciphers(
+                self.as_ptr(),
+                cipher_list.cipher_ids.as_ptr().cast(),
+                cipher_list.flags.as_ptr(),
+                cipher_list.len(),
             ))
         }
     }
