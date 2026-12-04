@@ -5,6 +5,41 @@ use std::any::Any;
 use std::fmt;
 use std::panic::{self, AssertUnwindSafe};
 use std::slice;
+use std::sync::{Mutex, OnceLock};
+
+pub(crate) struct FallibleOnceLock<T> {
+    cell: OnceLock<T>,
+    init_lock: Mutex<()>,
+}
+
+impl<T> FallibleOnceLock<T> {
+    pub(crate) const fn new() -> Self {
+        Self {
+            cell: OnceLock::new(),
+            init_lock: Mutex::new(()),
+        }
+    }
+
+    // TODO: Use `OnceLock::get_or_try_init` once it is stable at the MSRV.
+    // https://github.com/rust-lang/rust/issues/109737
+    pub(crate) fn get_or_try_init<E>(&self, init: impl FnOnce() -> Result<T, E>) -> Result<&T, E> {
+        if let Some(value) = self.cell.get() {
+            return Ok(value);
+        }
+
+        let _guard = self
+            .init_lock
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some(value) = self.cell.get() {
+            return Ok(value);
+        }
+
+        let value = init()?;
+        assert!(self.cell.set(value).is_ok());
+        Ok(self.cell.get().unwrap())
+    }
+}
 
 /// Formats bytes as an escaped byte string.
 pub(crate) struct DebugBytes<'a>(&'a [u8]);
@@ -111,3 +146,24 @@ pub trait ForeignTypeRefExt: ForeignTypeRef {
     }
 }
 impl<FT: ForeignTypeRef> ForeignTypeRefExt for FT {}
+
+#[cfg(test)]
+mod tests {
+    use super::FallibleOnceLock;
+
+    #[test]
+    fn fallible_once_lock_retries_failed_initialization() {
+        let lock = FallibleOnceLock::new();
+        assert_eq!(
+            lock.get_or_try_init(|| Err::<u32, _>("initialization failed")),
+            Err("initialization failed")
+        );
+        assert_eq!(*lock.get_or_try_init(|| Ok::<_, ()>(42)).unwrap(), 42);
+        assert_eq!(
+            *lock
+                .get_or_try_init(|| -> Result<u32, ()> { panic!("already initialized") })
+                .unwrap(),
+            42
+        );
+    }
+}

@@ -26,6 +26,7 @@ fn fixture_verify_time() -> libc::time_t {
     cert_fixture::VERIFY_TIME
 }
 
+mod crl;
 mod trusted_first;
 
 fn pkey() -> PKey<Private> {
