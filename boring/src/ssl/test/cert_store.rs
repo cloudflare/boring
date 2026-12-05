@@ -49,3 +49,12 @@ fn shared_store_must_not_be_mutated() {
     ctx.set_cert_store_ref(&shared);
     ctx.cert_store_mut();
 }
+
+#[test]
+fn shared_store_mutation_returns_error() {
+    let mut ctx = SslContext::builder(SslMethod::tls()).unwrap();
+    let shared = X509StoreBuilder::new().unwrap().build();
+    ctx.set_cert_store_ref(&shared);
+
+    assert!(ctx.try_cert_store_mut().is_err());
+}

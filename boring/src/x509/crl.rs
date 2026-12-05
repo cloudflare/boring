@@ -185,7 +185,7 @@ impl X509CrlRef {
     fn ensure_revoked_sorted(&self) -> Result<(), ErrorStack> {
         static COFFEE: FallibleOnceLock<Asn1Integer> = FallibleOnceLock::new();
 
-        let serial = COFFEE.get_or_try_init(|| unsafe {
+        let serial = COFFEE.get_or_try_init::<ErrorStack>(|| unsafe {
             let serial = Asn1Integer::from_ptr(cvt_p(ffi::ASN1_INTEGER_new())?);
             cvt(ffi::ASN1_INTEGER_set_uint64(serial.as_ptr(), 0xC0FFEE))?;
             Ok(serial)

@@ -109,6 +109,7 @@ pub use self::async_callbacks::{
     BoxPrivateKeyMethodFuture, BoxSelectCertActionFinish, BoxSelectCertActionFuture,
     BoxSelectCertFinish, BoxSelectCertFuture, ExDataFuture,
 };
+pub use self::cert_store::CertStoreMutError;
 pub use self::connector::{
     ConnectConfiguration, SslAcceptor, SslAcceptorBuilder, SslConnector, SslConnectorBuilder,
 };

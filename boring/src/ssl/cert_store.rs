@@ -1,5 +1,6 @@
 use foreign_types::{ForeignType, ForeignTypeRef};
 use openssl_macros::corresponds;
+use std::fmt;
 use std::path::Path;
 use std::ptr;
 
@@ -8,6 +9,38 @@ use crate::cvt;
 use crate::error::ErrorStack;
 use crate::ffi;
 use crate::x509::store::{X509Store, X509StoreBuilder, X509StoreBuilderRef, X509StoreRef};
+
+/// An error returned when an SSL context's certificate store cannot be mutably borrowed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CertStoreMutError(CertStoreMutErrorKind);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CertStoreMutErrorKind {
+    Shared,
+    Unsupported,
+}
+
+impl fmt::Display for CertStoreMutError {
+    fn fmt(&self, fmt: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            CertStoreMutErrorKind::Shared => fmt.write_str(
+                "Shared X509Store can't be mutated. Use set_cert_store_builder() instead of \
+                 set_cert_store() or completely finish building the cert store before setting it.",
+            ),
+            CertStoreMutErrorKind::Unsupported => {
+                fmt.write_str("This context is not configured for X.509 certificates")
+            }
+        }
+    }
+}
+
+impl std::error::Error for CertStoreMutError {}
+
+impl From<CertStoreMutError> for ErrorStack {
+    fn from(error: CertStoreMutError) -> Self {
+        ErrorStack::internal_error(error)
+    }
+}
 
 impl SslContextBuilder {
     /// Sets a custom certificate store for verifying peer certificates.
@@ -117,16 +150,31 @@ impl SslContextBuilder {
     /// * If context has been created for Raw Public Key verification (requires `rpk` Cargo feature)
     ///
     #[corresponds(SSL_CTX_get_cert_store)]
+    #[track_caller]
     pub fn cert_store_mut(&mut self) -> &mut X509StoreBuilderRef {
-        self.ctx.check_x509();
+        self.try_cert_store_mut()
+            .unwrap_or_else(|error| panic!("{error}"))
+    }
 
-        assert!(
-            !self.has_shared_cert_store,
-            "Shared X509Store can't be mutated. Use set_cert_store_builder() instead of set_cert_store()
-                or completely finish building the cert store setting it."
-        );
+    /// Tries to return a mutable reference to the context's certificate store.
+    ///
+    /// This fails if the context does not support X.509 certificates or if a shared store was set
+    /// via [`set_cert_store_ref`].
+    #[corresponds(SSL_CTX_get_cert_store)]
+    pub fn try_cert_store_mut(&mut self) -> Result<&mut X509StoreBuilderRef, CertStoreMutError> {
+        if !self.ctx.has_x509_support() {
+            return Err(CertStoreMutError(CertStoreMutErrorKind::Unsupported));
+        }
+        if self.has_shared_cert_store {
+            return Err(CertStoreMutError(CertStoreMutErrorKind::Shared));
+        }
+
         // OTOH, it's not safe to return a shared &X509Store when the builder owns it exclusively
-        unsafe { X509StoreBuilderRef::from_ptr_mut(ffi::SSL_CTX_get_cert_store(self.as_ptr())) }
+        Ok(
+            unsafe {
+                X509StoreBuilderRef::from_ptr_mut(ffi::SSL_CTX_get_cert_store(self.as_ptr()))
+            },
+        )
     }
 }
 
