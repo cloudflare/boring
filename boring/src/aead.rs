@@ -107,6 +107,20 @@ impl Algorithm {
         unsafe { Self(ffi::EVP_aead_aes_256_gcm()) }
     }
 
+    /// AES-128 in GCM-SIV mode as described in RFC 8452.
+    #[corresponds(EVP_aead_aes_128_gcm_siv)]
+    #[must_use]
+    pub fn aes_128_gcm_siv() -> Self {
+        unsafe { Self(ffi::EVP_aead_aes_128_gcm_siv()) }
+    }
+
+    /// AES-256 in GCM-SIV mode as described in RFC 8452.
+    #[corresponds(EVP_aead_aes_256_gcm_siv)]
+    #[must_use]
+    pub fn aes_256_gcm_siv() -> Self {
+        unsafe { Self(ffi::EVP_aead_aes_256_gcm_siv()) }
+    }
+
     /// ChaCha20-Poly1305 as described in RFC 8439.
     #[corresponds(EVP_aead_chacha20_poly1305)]
     #[must_use]
@@ -572,6 +586,28 @@ mod tests {
             .unwrap();
 
         assert_eq!(b"ABCDE", buffer.as_slice());
+    }
+
+    fn test_aes_gcm_siv(algorithm: Algorithm, key: &[u8]) {
+        let mut ctx = AeadCtx::new_default_tag(&algorithm, key).unwrap();
+        let nonce = [0u8; 12];
+        let associated_data = b"this is authenticated";
+        let mut buffer = b"ABCDE".to_vec();
+
+        let mut tag = [0u8; 16];
+        ctx.seal_in_place_mut(&nonce, buffer.as_mut_slice(), &mut tag, associated_data)
+            .unwrap();
+
+        ctx.open_in_place_mut(&nonce, buffer.as_mut_slice(), &tag, associated_data)
+            .unwrap();
+
+        assert_eq!(b"ABCDE", buffer.as_slice());
+    }
+
+    #[test]
+    fn aes_gcm_siv_in_out() {
+        test_aes_gcm_siv(Algorithm::aes_128_gcm_siv(), &[0u8; 16]);
+        test_aes_gcm_siv(Algorithm::aes_256_gcm_siv(), &[0u8; 32]);
     }
 
     #[test]
