@@ -9,7 +9,7 @@ use openssl_macros::corresponds;
 use std::{fmt, mem, ptr};
 
 use crate::asn1::{Asn1BitStringRef, Asn1Integer, Asn1IntegerRef, Asn1TimeRef};
-use crate::bio::MemBio;
+use crate::bio::Bio;
 use crate::error::ErrorStack;
 use crate::ffi;
 use crate::hash::{DigestBytes, MessageDigest};
@@ -308,9 +308,9 @@ impl X509CrlRef {
     pub fn to_pem(&self) -> Result<Vec<u8>, ErrorStack> {
         self.ensure_revoked_sorted()?;
         unsafe {
-            let bio = MemBio::new()?;
+            let bio = Bio::new_mem()?;
             cvt(ffi::PEM_write_bio_X509_CRL(bio.as_ptr(), self.as_ptr()))?;
-            Ok(bio.get_buf().to_owned())
+            Ok(bio.contents().to_owned())
         }
     }
 

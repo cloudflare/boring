@@ -48,7 +48,7 @@ use std::fmt;
 use std::mem;
 use std::ptr;
 
-use crate::bio::MemBioSlice;
+use crate::bio::Bio;
 use crate::dh::Dh;
 use crate::dsa::Dsa;
 use crate::ec::EcKey;
@@ -493,7 +493,7 @@ impl PKey<Private> {
         unsafe {
             ffi::init();
             let mut cb = CallbackState::new(callback);
-            let bio = MemBioSlice::new(der)?;
+            let bio = Bio::from_slice(der)?;
             cvt_p(ffi::d2i_PKCS8PrivateKey_bio(
                 bio.as_ptr(),
                 ptr::null_mut(),
@@ -516,7 +516,7 @@ impl PKey<Private> {
     ) -> Result<PKey<Private>, ErrorStack> {
         unsafe {
             ffi::init();
-            let bio = MemBioSlice::new(der)?;
+            let bio = Bio::from_slice(der)?;
             let passphrase = CString::new(passphrase).map_err(ErrorStack::internal_error)?;
             cvt_p(ffi::d2i_PKCS8PrivateKey_bio(
                 bio.as_ptr(),

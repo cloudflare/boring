@@ -26,7 +26,7 @@ use crate::asn1::{
     Asn1BitStringRef, Asn1IntegerRef, Asn1Object, Asn1ObjectRef, Asn1StringRef, Asn1TimeRef,
     Asn1Type,
 };
-use crate::bio::{MemBio, MemBioSlice};
+use crate::bio::Bio;
 use crate::conf::ConfRef;
 use crate::error::ErrorStack;
 use crate::ex_data::Index;
@@ -851,7 +851,7 @@ impl X509 {
     pub fn stack_from_pem(pem: &[u8]) -> Result<Vec<X509>, ErrorStack> {
         unsafe {
             ffi::init();
-            let bio = MemBioSlice::new(pem)?;
+            let bio = Bio::from_slice(pem)?;
 
             let mut certs = vec![];
             loop {
@@ -1221,9 +1221,9 @@ impl X509NameRef {
     #[must_use]
     pub fn print_ex(&self, flags: i32) -> Option<String> {
         unsafe {
-            let bio = MemBio::new().ok()?;
+            let bio = Bio::new_mem().ok()?;
             ffi::X509_NAME_print_ex(bio.as_ptr(), self.as_ptr(), 0, flags as _);
-            let buf = bio.get_buf().to_vec();
+            let buf = bio.contents().to_vec();
             let res = String::from_utf8(buf);
             res.ok()
         }

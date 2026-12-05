@@ -6,7 +6,7 @@ macro_rules! private_key_from_pem {
         pub fn $n2(pem: &[u8], passphrase: &[u8]) -> Result<$t, crate::error::ErrorStack> {
             unsafe {
                 ffi::init();
-                let bio = crate::bio::MemBioSlice::new(pem)?;
+                let bio = crate::bio::Bio::from_slice(pem)?;
                 let passphrase = ::std::ffi::CString::new(passphrase)
                     .map_err(crate::error::ErrorStack::internal_error)?;
                 cvt_p($f(bio.as_ptr(),
@@ -24,7 +24,7 @@ macro_rules! private_key_from_pem {
             unsafe {
                 ffi::init();
                 let mut cb = crate::util::CallbackState::new(callback);
-                let bio = crate::bio::MemBioSlice::new(pem)?;
+                let bio = crate::bio::Bio::from_slice(pem)?;
                 cvt_p($f(bio.as_ptr(),
                          ptr::null_mut(),
                          Some(crate::util::invoke_passwd_cb::<F>),
@@ -40,7 +40,7 @@ macro_rules! private_key_to_pem {
         $(#[$m])*
         pub fn $n(&self) -> Result<Vec<u8>, crate::error::ErrorStack> {
             unsafe {
-                let bio = crate::bio::MemBio::new()?;
+                let bio = crate::bio::Bio::new_mem()?;
                 cvt($f(bio.as_ptr(),
                         self.as_ptr(),
                         ptr::null(),
@@ -48,7 +48,7 @@ macro_rules! private_key_to_pem {
                         -1,
                         None,
                         ptr::null_mut()))?;
-                Ok(bio.get_buf().to_owned())
+                Ok(bio.contents().to_owned())
             }
         }
 
@@ -59,7 +59,7 @@ macro_rules! private_key_to_pem {
             passphrase: &[u8]
         ) -> Result<Vec<u8>, crate::error::ErrorStack> {
             unsafe {
-                let bio = crate::bio::MemBio::new()?;
+                let bio = crate::bio::Bio::new_mem()?;
                 cvt($f(bio.as_ptr(),
                         self.as_ptr(),
                         cipher.as_ptr(),
@@ -67,7 +67,7 @@ macro_rules! private_key_to_pem {
                         try_int(passphrase.len())?,
                         None,
                         ptr::null_mut()))?;
-                Ok(bio.get_buf().to_owned())
+                Ok(bio.contents().to_owned())
             }
         }
     }
@@ -78,9 +78,9 @@ macro_rules! to_pem {
         $(#[$m])*
         pub fn $n(&self) -> Result<Vec<u8>, crate::error::ErrorStack> {
             unsafe {
-                let bio = crate::bio::MemBio::new()?;
+                let bio = crate::bio::Bio::new_mem()?;
                 cvt($f(bio.as_ptr(), self.as_ptr()))?;
-                Ok(bio.get_buf().to_owned())
+                Ok(bio.contents().to_owned())
             }
         }
     }
@@ -122,7 +122,7 @@ macro_rules! from_pem {
         pub fn $n(pem: &[u8]) -> Result<$t, crate::error::ErrorStack> {
             unsafe {
                 crate::init();
-                let bio = crate::bio::MemBioSlice::new(pem)?;
+                let bio = crate::bio::Bio::from_slice(pem)?;
                 cvt_p($f(bio.as_ptr(), ::std::ptr::null_mut(), None, ::std::ptr::null_mut()))
                     .map(|p| ::foreign_types::ForeignType::from_ptr(p))
             }

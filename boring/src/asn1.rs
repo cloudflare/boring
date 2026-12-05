@@ -34,7 +34,7 @@ use std::ptr;
 use std::slice;
 use std::str;
 
-use crate::bio::MemBio;
+use crate::bio::Bio;
 use crate::bn::{BigNum, BigNumRef};
 use crate::error::ErrorStack;
 use crate::nid::Nid;
@@ -97,7 +97,7 @@ impl str::FromStr for Asn1GeneralizedTime {
 
 impl fmt::Display for Asn1GeneralizedTimeRef {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let bio = MemBio::new().ok();
+        let bio = Bio::new_mem().ok();
         let msg = bio
             .as_ref()
             .and_then(|mem_bio| unsafe {
@@ -106,7 +106,7 @@ impl fmt::Display for Asn1GeneralizedTimeRef {
                     self.as_ptr(),
                 ))
                 .ok()?;
-                str::from_utf8(mem_bio.get_buf()).ok()
+                str::from_utf8(mem_bio.contents()).ok()
             })
             .unwrap_or("error");
         f.write_str(msg)
@@ -305,14 +305,14 @@ impl PartialOrd<Asn1Time> for &Asn1TimeRef {
 impl fmt::Display for Asn1TimeRef {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         unsafe {
-            let mem_bio = match MemBio::new() {
+            let mem_bio = match Bio::new_mem() {
                 Err(_) => return f.write_str("error"),
                 Ok(m) => m,
             };
             let print_result = cvt(ffi::ASN1_TIME_print(mem_bio.as_ptr(), self.as_ptr()));
             match print_result {
                 Err(_) => f.write_str("error"),
-                Ok(()) => f.write_str(str::from_utf8_unchecked(mem_bio.get_buf())),
+                Ok(()) => f.write_str(str::from_utf8_unchecked(mem_bio.contents())),
             }
         }
     }
