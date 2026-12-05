@@ -22,6 +22,10 @@ pub(crate) trait BioMethod: Sized {
         Err(BioMethodError)
     }
 
+    fn gets(&mut self, _bio: &mut BioRef<Self>, _buf: &mut [u8]) -> Result<usize, BioMethodError> {
+        Err(BioMethodError)
+    }
+
     fn flush(&mut self, _bio: &mut BioRef<Self>) -> Result<(), BioMethodError> {
         Err(BioMethodError)
     }
@@ -87,6 +91,7 @@ impl<T: BioMethod> Bio<T> {
 struct CallbackSet {
     write: usize,
     read: usize,
+    gets: usize,
     control: usize,
     destroy: usize,
 }
@@ -96,6 +101,7 @@ impl CallbackSet {
         Self {
             write: raw_write::<T> as *const () as usize,
             read: raw_read::<T> as *const () as usize,
+            gets: raw_gets::<T> as *const () as usize,
             control: raw_control::<T> as *const () as usize,
             destroy: raw_destroy::<T> as *const () as usize,
         }
@@ -134,6 +140,7 @@ fn method<T: BioMethod>() -> Result<&'static BioMethodTable, ErrorStack> {
         let result = (|| {
             cvt(ffi::BIO_meth_set_write(raw.as_ptr(), Some(raw_write::<T>)))?;
             cvt(ffi::BIO_meth_set_read(raw.as_ptr(), Some(raw_read::<T>)))?;
+            cvt(ffi::BIO_meth_set_gets(raw.as_ptr(), Some(raw_gets::<T>)))?;
             cvt(ffi::BIO_meth_set_ctrl(raw.as_ptr(), Some(raw_control::<T>)))?;
             cvt(ffi::BIO_meth_set_create(raw.as_ptr(), Some(raw_create)))?;
             cvt(ffi::BIO_meth_set_destroy(
@@ -173,6 +180,45 @@ unsafe extern "C" fn raw_write<T: BioMethod>(
         match catch_unwind(AssertUnwindSafe(|| (*state).data.write(bio, buf))) {
             Ok(Ok(written)) => c_int::try_from(written).unwrap_or(-1),
             Ok(Err(_)) => -1,
+            Err(error) => {
+                (*state).panic = Some(error);
+                -1
+            }
+        }
+    }
+}
+
+unsafe extern "C" fn raw_gets<T: BioMethod>(
+    bio: *mut ffi::BIO,
+    buf: *mut c_char,
+    len: c_int,
+) -> c_int {
+    unsafe {
+        if len <= 0 {
+            return 0;
+        }
+
+        // SAFETY: BoringSSL only invokes this callback with a valid BIO and a
+        // non-null buffer valid for the positive length.
+        ffi::BIO_clear_retry_flags(bio);
+
+        let state = ffi::BIO_get_data(bio).cast::<BioMethodState<T>>();
+        if state.is_null() {
+            put_missing_state_error();
+            return -1;
+        }
+        let bio = BioRef::<T>::from_ptr_mut(bio);
+        let buf = slice::from_raw_parts_mut(buf.cast(), len as usize);
+        let payload_len = buf.len() - 1;
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            (*state).data.gets(bio, &mut buf[..payload_len])
+        }));
+        match result {
+            Ok(Ok(read)) if read <= payload_len => {
+                buf[read] = 0;
+                c_int::try_from(read).unwrap_or(-1)
+            }
+            Ok(Ok(_)) | Ok(Err(_)) => -1,
             Err(error) => {
                 (*state).panic = Some(error);
                 -1

@@ -45,6 +45,8 @@ use crate::{ffi, free_data_box};
 
 pub mod crl;
 pub mod extension;
+mod info;
+mod lookup;
 pub mod store;
 pub mod verify;
 

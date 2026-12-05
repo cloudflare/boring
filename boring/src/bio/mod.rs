@@ -8,9 +8,11 @@ use crate::error::ErrorStack;
 use crate::ffi;
 use crate::{cvt_p, try_int};
 
+mod gets;
 mod io;
 mod method;
 
+pub(crate) use self::gets::Gets;
 pub(crate) use self::io::Io;
 pub(crate) use self::method::{BioMethod, BioMethodError};
 
@@ -203,6 +205,34 @@ mod tests {
             -1
         );
         assert_ne!(unsafe { ffi::BIO_should_read(bio.as_ptr()) }, 0);
+    }
+
+    #[test]
+    fn gets_reads_bounded_line_chunks() {
+        let bio =
+            Bio::from_method(Gets::new(std_io::Cursor::new(b"hello\nworld".to_vec()))).unwrap();
+        let mut output = [0xff; 6];
+
+        assert_eq!(
+            unsafe { ffi::BIO_gets(bio.as_ptr(), output.as_mut_ptr().cast(), 6) },
+            5
+        );
+        assert_eq!(&output, b"hello\0");
+
+        output.fill(0xff);
+        assert_eq!(
+            unsafe { ffi::BIO_gets(bio.as_ptr(), output.as_mut_ptr().cast(), 6) },
+            1
+        );
+        assert_eq!(&output[..2], b"\n\0");
+        assert_eq!(output[2], 0xff);
+
+        output.fill(0xff);
+        assert_eq!(
+            unsafe { ffi::BIO_gets(bio.as_ptr(), output.as_mut_ptr().cast(), 6) },
+            5
+        );
+        assert_eq!(&output, b"world\0");
     }
 
     #[test]
