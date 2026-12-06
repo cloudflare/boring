@@ -33,7 +33,7 @@ tower-service = { workspace = true }
 
 [dev-dependencies]
 bytes = { workspace = true }
-libc = { workspace = true }
+boring-sys = { workspace = true, default-features = false }
 http-body-util = { workspace = true }
 hyper-util = { workspace = true, features = ["http1", "http2", "service", "tokio"] }
 hyper = { workspace = true, features = ["server"] }

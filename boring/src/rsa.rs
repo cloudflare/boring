@@ -449,7 +449,7 @@ impl Rsa<Public> {
         public_key_from_der,
         Rsa<Public>,
         ffi::d2i_RSA_PUBKEY,
-        ::libc::c_long
+        ::std::os::raw::c_long
     }
 
     from_der! {
@@ -458,7 +458,7 @@ impl Rsa<Public> {
         public_key_from_der_pkcs1,
         Rsa<Public>,
         ffi::d2i_RSAPublicKey,
-        ::libc::c_long
+        ::std::os::raw::c_long
     }
 }
 
@@ -598,7 +598,7 @@ impl Rsa<Private> {
         private_key_from_der,
         Rsa<Private>,
         ffi::d2i_RSAPrivateKey,
-        ::libc::c_long
+        ::std::os::raw::c_long
     }
 }
 

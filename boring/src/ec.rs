@@ -728,7 +728,7 @@ impl EcKey<Public> {
         public_key_from_der,
         EcKey<Public>,
         ffi::d2i_EC_PUBKEY,
-        ::libc::c_long
+        ::std::os::raw::c_long
     }
 }
 
@@ -804,7 +804,7 @@ impl EcKey<Private> {
         private_key_from_der,
         EcKey<Private>,
         ffi::d2i_ECPrivateKey,
-        ::libc::c_long
+        ::std::os::raw::c_long
     }
 }
 

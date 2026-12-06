@@ -843,7 +843,7 @@ impl X509 {
         from_der,
         X509,
         ffi::d2i_X509,
-        ::libc::c_long
+        ::std::os::raw::c_long
     }
 
     /// Deserializes a list of PEM-formatted certificates.
@@ -1185,7 +1185,7 @@ impl X509Name {
         from_der,
         X509Name,
         ffi::d2i_X509_NAME,
-        ::libc::c_long
+        ::std::os::raw::c_long
     }
 }
 
@@ -1457,7 +1457,7 @@ impl X509Req {
         from_der,
         X509Req,
         ffi::d2i_X509_REQ,
-        ::libc::c_long
+        ::std::os::raw::c_long
     }
 }
 
