@@ -25,7 +25,6 @@
 //! let tomorrow = Asn1Time::days_from_now(1);
 //! ```
 use crate::ffi;
-use ffi::time_t;
 use foreign_types::{ForeignType, ForeignTypeRef};
 use std::cmp::Ordering;
 use std::ffi::CString;
@@ -354,14 +353,11 @@ impl Asn1Time {
 
     /// Creates a new time from the specified `time_t` value
     #[corresponds(ASN1_TIME_set)]
-    pub fn from_unix(time: time_t) -> Result<Asn1Time, ErrorStack> {
+    pub fn from_unix(time: ffi::time_t) -> Result<Asn1Time, ErrorStack> {
         ffi::init();
 
         unsafe {
-            // for higher musl version, need to convert i32 to i64
-            // https://github.com/rust-lang/libc/issues/1848
-            #[allow(clippy::useless_conversion)]
-            let handle = cvt_p(ffi::ASN1_TIME_set(ptr::null_mut(), time.into()))?;
+            let handle = cvt_p(ffi::ASN1_TIME_set(ptr::null_mut(), time))?;
             Ok(Asn1Time::from_ptr(handle))
         }
     }

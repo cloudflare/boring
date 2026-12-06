@@ -100,8 +100,6 @@ extern crate bitflags;
 #[macro_use]
 extern crate foreign_types;
 extern crate boring_sys as ffi;
-extern crate libc;
-
 #[cfg(test)]
 extern crate hex;
 

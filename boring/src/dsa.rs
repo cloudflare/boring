@@ -249,7 +249,7 @@ impl Dsa<Public> {
         public_key_from_der,
         Dsa<Public>,
         ffi::d2i_DSA_PUBKEY,
-        ::libc::c_long
+        ::std::os::raw::c_long
     }
 
     /// Create a new DSA key with only public components.

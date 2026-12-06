@@ -2,8 +2,8 @@ use crate::ffi::{
     self, BIO_clear_retry_flags, BIO_new, BIO_set_retry_read, BIO_set_retry_write, BIO,
     BIO_CTRL_DGRAM_QUERY_MTU, BIO_CTRL_FLUSH,
 };
-use libc::strlen;
 use std::any::Any;
+use std::ffi::CStr;
 use std::io;
 use std::io::prelude::*;
 use std::os::raw::{c_char, c_int, c_long, c_void};
@@ -175,7 +175,9 @@ fn retriable_error(err: &io::Error) -> bool {
 }
 
 unsafe extern "C" fn bputs<S: Write>(bio: *mut BIO, s: *const c_char) -> c_int {
-    unsafe { bwrite::<S>(bio, s, strlen(s) as c_int) }
+    // `BIO_puts` passes a NUL-terminated string (it calls `strlen` on it).
+    let len = unsafe { CStr::from_ptr(s) }.to_bytes().len();
+    unsafe { bwrite::<S>(bio, s, len as c_int) }
 }
 
 unsafe extern "C" fn ctrl<S: Write>(

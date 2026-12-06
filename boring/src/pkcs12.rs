@@ -79,7 +79,7 @@ impl Pkcs12 {
         from_der,
         Pkcs12,
         ffi::d2i_PKCS12,
-        ::libc::size_t
+        usize
     }
 
     /// Creates a new builder for a protected pkcs12 certificate.

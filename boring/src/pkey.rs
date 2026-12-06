@@ -457,7 +457,7 @@ impl PKey<Private> {
         private_key_from_der,
         PKey<Private>,
         ffi::d2i_AutoPrivateKey,
-        ::libc::c_long
+        ::std::os::raw::c_long
     }
 
     /// Deserializes a DER-formatted PKCS#8 unencrypted private key.
@@ -546,7 +546,7 @@ impl PKey<Public> {
         public_key_from_der,
         PKey<Public>,
         ffi::d2i_PUBKEY,
-        ::libc::c_long
+        ::std::os::raw::c_long
     }
 }
 

@@ -1,5 +1,4 @@
 use crate::ffi;
-use ffi::time_t;
 use foreign_types::{ForeignType, ForeignTypeRef};
 use openssl_macros::corresponds;
 use std::net::IpAddr;
@@ -175,13 +174,8 @@ impl X509VerifyParamRef {
 
     /// Set the verification time, where time is of type time_t, traditionaly defined as seconds since the epoch
     #[corresponds(X509_VERIFY_PARAM_set_time)]
-    pub fn set_time(&mut self, time: time_t) {
-        // for higher musl version, need to convert i32 to i64
-        // https://github.com/rust-lang/libc/issues/1848
-        #[allow(clippy::useless_conversion)]
-        unsafe {
-            ffi::X509_VERIFY_PARAM_set_time(self.as_ptr(), time.into())
-        }
+    pub fn set_time(&mut self, time: ffi::time_t) {
+        unsafe { ffi::X509_VERIFY_PARAM_set_time(self.as_ptr(), time) }
     }
 
     /// Set the verification depth

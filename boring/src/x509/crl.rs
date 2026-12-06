@@ -177,7 +177,7 @@ impl X509Crl {
         from_der,
         X509Crl,
         ffi::d2i_X509_CRL,
-        ::libc::c_long
+        ::std::os::raw::c_long
     }
 }
 

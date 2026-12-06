@@ -3390,7 +3390,7 @@ impl SslSession {
         from_der,
         SslSession,
         ffi::d2i_SSL_SESSION,
-        ::libc::c_long
+        ::std::os::raw::c_long
     }
 }
 

@@ -61,7 +61,7 @@ impl EcdsaSig {
         from_der,
         EcdsaSig,
         ffi::d2i_ECDSA_SIG,
-        ::libc::c_long
+        ::std::os::raw::c_long
     }
 }
 
