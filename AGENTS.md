@@ -16,3 +16,6 @@
 
 - New `Result`-returning functions that require X.509 support must return a
   synthetic error when the context does not support X.509 instead of panicking.
+- New `Result`-returning functions that require mutable access to a context's
+  certificate store must return a synthetic error when the store cannot be
+  mutated instead of panicking.

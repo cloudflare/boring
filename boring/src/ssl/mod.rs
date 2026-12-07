@@ -1527,7 +1527,7 @@ impl SslContextBuilder {
     /// if present, or defaults specified at OpenSSL build time otherwise.
     #[corresponds(SSL_CTX_set_default_verify_paths)]
     pub fn set_default_verify_paths(&mut self) -> Result<(), ErrorStack> {
-        self.ctx.try_check_x509()?;
+        self.try_cert_store_mut()?;
 
         unsafe { cvt(ffi::SSL_CTX_set_default_verify_paths(self.as_ptr())) }
     }
@@ -1547,7 +1547,7 @@ impl SslContextBuilder {
         ca_file: Option<&Path>,
         ca_path: Option<&Path>,
     ) -> Result<(), ErrorStack> {
-        self.ctx.try_check_x509()?;
+        self.try_cert_store_mut()?;
 
         let ca_file = ca_file.map(path_to_cstring).transpose()?;
         let ca_path = ca_path.map(path_to_cstring).transpose()?;
@@ -2093,16 +2093,27 @@ impl SslContextBuilder {
     ///
     #[corresponds(SSL_CTX_get_cert_store)]
     pub fn cert_store_mut(&mut self) -> &mut X509StoreBuilderRef {
-        self.ctx.check_x509();
+        self.try_cert_store_mut()
+            .expect("context must support X.509 and own its certificate store exclusively")
+    }
 
-        assert!(
-            !self.has_shared_cert_store,
-            "Shared X509Store can't be mutated. Use set_cert_store_builder() instead of set_cert_store()
-                or completely finish building the cert store setting it."
-        );
+    fn try_cert_store_mut(&mut self) -> Result<&mut X509StoreBuilderRef, ErrorStack> {
+        self.ctx.try_check_x509()?;
+
+        if self.has_shared_cert_store {
+            return Err(ErrorStack::internal_error_str(
+                "Shared X509Store can't be mutated. Use set_cert_store_builder() instead of \
+                 set_cert_store() or completely finish building the cert store before setting it.",
+            ));
+        }
+
         // OTOH, it's not safe to return a shared &X509Store when the builder owns it exclusively
 
-        unsafe { X509StoreBuilderRef::from_ptr_mut(ffi::SSL_CTX_get_cert_store(self.as_ptr())) }
+        Ok(
+            unsafe {
+                X509StoreBuilderRef::from_ptr_mut(ffi::SSL_CTX_get_cert_store(self.as_ptr()))
+            },
+        )
     }
 
     /// Sets the callback dealing with OCSP stapling.
