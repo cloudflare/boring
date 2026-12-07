@@ -48,7 +48,7 @@ static CERT: &[u8] = include_bytes!("cert.pem");
 static KEY: &[u8] = include_bytes!("../../../test/key.pem");
 const TEST_CERT_DIGEST: &str = cert_fixture::CERT_SHA1;
 
-fn fixture_verify_time() -> libc::time_t {
+fn fixture_verify_time() -> ffi::time_t {
     cert_fixture::VERIFY_TIME
 }
 

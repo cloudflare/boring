@@ -22,7 +22,7 @@ const TEST_CERT: &[u8] = include_bytes!(concat!(
 ));
 const TEST_CERT_DIGEST: &str = cert_fixture::CERT_SHA1;
 
-fn fixture_verify_time() -> libc::time_t {
+fn fixture_verify_time() -> ffi::time_t {
     cert_fixture::VERIFY_TIME
 }
 
