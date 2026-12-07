@@ -53,7 +53,7 @@
 //! ```
 
 use crate::ffi;
-use foreign_types::ForeignTypeRef;
+use foreign_types::{ForeignType, ForeignTypeRef};
 use openssl_macros::corresponds;
 use std::ffi::c_int;
 use std::ptr;
@@ -76,6 +76,16 @@ foreign_type_and_impl_send_sync! {
     fn drop = ffi::EVP_CIPHER_CTX_free;
 
     pub struct CipherCtx;
+}
+
+impl CipherCtx {
+    /// Creates a new cipher context.
+    #[corresponds(EVP_CIPHER_CTX_new)]
+    pub fn new() -> Result<CipherCtx, ErrorStack> {
+        ffi::init();
+
+        unsafe { cvt_p(ffi::EVP_CIPHER_CTX_new()).map(|p| CipherCtx::from_ptr(p)) }
+    }
 }
 
 impl CipherCtxRef {
@@ -763,6 +773,13 @@ use crate::ffi::{EVP_CIPHER_block_size, EVP_CIPHER_iv_length, EVP_CIPHER_key_len
 mod tests {
     use super::*;
     use hex::{self, FromHex};
+
+    #[test]
+    fn context_new() {
+        let mut ctx = CipherCtx::new().unwrap();
+        ctx.init_encrypt(&Cipher::aes_128_cbc(), &[0; 16], &[0; 16])
+            .unwrap();
+    }
 
     #[test]
     fn test_stream_cipher_output() {

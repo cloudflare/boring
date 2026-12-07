@@ -1,7 +1,7 @@
-use crate::cvt;
 use crate::error::ErrorStack;
-use crate::foreign_types::ForeignTypeRef;
+use crate::foreign_types::{ForeignType, ForeignTypeRef};
 use crate::hash::MessageDigest;
+use crate::{cvt, cvt_p};
 use openssl_macros::corresponds;
 
 foreign_type_and_impl_send_sync! {
@@ -9,6 +9,16 @@ foreign_type_and_impl_send_sync! {
     fn drop = ffi::HMAC_CTX_free;
 
     pub struct HmacCtx;
+}
+
+impl HmacCtx {
+    /// Creates a new HMAC context.
+    #[corresponds(HMAC_CTX_new)]
+    pub fn new() -> Result<HmacCtx, ErrorStack> {
+        ffi::init();
+
+        unsafe { cvt_p(ffi::HMAC_CTX_new()).map(|p| HmacCtx::from_ptr(p)) }
+    }
 }
 
 impl HmacCtxRef {
@@ -87,6 +97,12 @@ mod tests {
     use crate::hash;
 
     use super::*;
+
+    #[test]
+    fn context_new() {
+        let mut ctx = HmacCtx::new().unwrap();
+        ctx.init(&[0; 32], &MessageDigest::sha256()).unwrap();
+    }
 
     fn test<const N: usize>(md: MessageDigest) {
         assert_eq!(N, md.size());
