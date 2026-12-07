@@ -11,3 +11,8 @@
   context swaps.
 - Callbacks copied into an SSL use its session context.
 - Context-selected callbacks use and retain the selected context.
+
+# SSL X.509
+
+- New `Result`-returning functions that require X.509 support must return a
+  synthetic error when the context does not support X.509 instead of panicking.
