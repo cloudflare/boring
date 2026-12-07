@@ -4,7 +4,8 @@ use super::{
     AlpnError, AlpnProtocolList, CertificateCompressor, ClientHello, GetSessionPendingError,
     PrivateKeyMethod, PrivateKeyMethodError, SelectCertAction, SelectCertError, SniError, Ssl,
     SslAlert, SslContext, SslContextRef, SslInfoCallbackAlert, SslInfoCallbackMode,
-    SslInfoCallbackValue, SslRef, SslSession, SslSessionRef, SslSignatureAlgorithm, SslVerifyError,
+    SslInfoCallbackValue, SslMessage, SslRef, SslSession, SslSessionRef, SslSignatureAlgorithm,
+    SslVerifyError,
 };
 use crate::error::ErrorStack;
 use crate::ffi;
@@ -654,6 +655,33 @@ pub(super) unsafe extern "C" fn raw_info_callback<F>(
     };
 
     callback(ssl, SslInfoCallbackMode(mode), value);
+}
+
+pub(super) unsafe extern "C" fn raw_msg_callback<F>(
+    write_p: c_int,
+    version: c_int,
+    content_type: c_int,
+    buf: *const c_void,
+    len: usize,
+    ssl: *mut ffi::SSL,
+    arg: *mut c_void,
+) where
+    F: Fn(&SslRef, SslMessage<'_>) + Send + Sync + 'static,
+{
+    // SAFETY: BoringSSL provides a live SSL for the duration of the callback.
+    let ssl = unsafe { SslRef::from_ptr(ssl) };
+
+    assert!(!arg.is_null(), "BUG: message callback context is missing");
+    // SAFETY: the setter stores the originating context in `arg`. BoringSSL retains that context
+    // in the SSL's session context for the connection's lifetime.
+    let context = unsafe { SslContextRef::from_ptr(arg.cast()) };
+    let callback = context
+        .ex_data(SslContext::cached_ex_index::<F>())
+        .expect("BUG: message callback missing");
+
+    // SAFETY: BoringSSL passes a span which remains live and unmodified for this callback.
+    let message = unsafe { SslMessage::from_raw(write_p, version, content_type, buf, len) };
+    callback(ssl, message);
 }
 
 pub(super) unsafe extern "C" fn raw_ssl_cert_compress<C>(

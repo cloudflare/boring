@@ -17,9 +17,9 @@ use crate::srtp::SrtpProfileId;
 use crate::ssl::test::server::Server;
 use crate::ssl::{
     self, ExtensionType, ShutdownResult, ShutdownState, SniError, Ssl, SslAcceptor,
-    SslAcceptorBuilder, SslAlert, SslCipher, SslCipherId, SslConnector, SslContext, SslFiletype,
-    SslInfoCallbackMode, SslMethod, SslOptions, SslRef, SslSignatureAlgorithm, SslStream,
-    SslVerifyMode, WireSignatureAlgorithm,
+    SslAcceptorBuilder, SslAlert, SslCipher, SslCipherId, SslConnector, SslContentType, SslContext,
+    SslFiletype, SslInfoCallbackMode, SslMessage, SslMethod, SslOptions, SslRef,
+    SslSignatureAlgorithm, SslStream, SslVerifyMode, WireSignatureAlgorithm,
 };
 use crate::ssl::{HandshakeError, SslVersion};
 use crate::x509::store::X509StoreBuilder;
@@ -1663,6 +1663,79 @@ fn test_info_callback() {
 
     client.connect();
     assert!(CALLED_BACK.load(Ordering::Relaxed));
+}
+
+#[test]
+fn test_msg_callback() {
+    const CLIENT_HELLO: u8 = 1;
+    const SERVER_HELLO: u8 = 2;
+
+    let wrote_client_hello = Arc::new(AtomicBool::new(false));
+    let received_server_hello = Arc::new(AtomicBool::new(false));
+    let observed_header = Arc::new(AtomicBool::new(false));
+
+    let server = Server::builder().build();
+    let mut client = server.client();
+    client.ctx().set_msg_callback({
+        let wrote_client_hello = wrote_client_hello.clone();
+        let received_server_hello = received_server_hello.clone();
+        let observed_header = observed_header.clone();
+        move |_, message| {
+            if message.content_type() == SslContentType::HEADER {
+                assert_eq!(message.version(), 0);
+                assert_eq!(message.handshake_type(), None);
+                observed_header.store(true, Ordering::Relaxed);
+            } else if message.content_type() == SslContentType::HANDSHAKE {
+                assert_eq!(message.handshake_type(), message.bytes().first().copied());
+                match (message.is_written(), message.handshake_type()) {
+                    (true, Some(CLIENT_HELLO)) => {
+                        wrote_client_hello.store(true, Ordering::Relaxed);
+                    }
+                    (false, Some(SERVER_HELLO)) => {
+                        received_server_hello.store(true, Ordering::Relaxed);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    });
+
+    client.connect();
+
+    assert!(wrote_client_hello.load(Ordering::Relaxed));
+    assert!(received_server_hello.load(Ordering::Relaxed));
+    assert!(observed_header.load(Ordering::Relaxed));
+    assert_eq!(
+        SslContentType::HANDSHAKE.as_raw(),
+        crate::ffi::SSL3_RT_HANDSHAKE
+    );
+}
+
+#[test]
+fn msg_callback_uses_originating_context_after_context_swap() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let result = calls.clone();
+
+    let server = Server::builder().build();
+    let mut client = server.client();
+    client
+        .ctx()
+        .set_msg_callback(move |_, _| _ = calls.fetch_add(1, Ordering::Relaxed));
+    let mut client = client.build().builder();
+
+    let replacement_context = SslContext::builder(SslMethod::tls()).unwrap().build();
+    client.ssl().set_ssl_context(&replacement_context).unwrap();
+    client.connect();
+
+    assert_ne!(result.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn empty_ssl_message_has_empty_slice() {
+    let message =
+        unsafe { SslMessage::from_raw(0, 0, SslContentType::HEADER.as_raw(), std::ptr::null(), 0) };
+
+    assert!(message.bytes().is_empty());
 }
 
 #[test]
