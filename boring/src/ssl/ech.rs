@@ -1,6 +1,6 @@
 use crate::ffi;
 use foreign_types::ForeignType;
-use libc::c_int;
+use std::os::raw::c_int;
 
 use crate::error::ErrorStack;
 use crate::hpke::HpkeKey;

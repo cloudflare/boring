@@ -2,8 +2,8 @@
 use crate::cvt_n;
 use crate::error::ErrorStack;
 use crate::ffi;
-use libc::c_int;
 use openssl_macros::corresponds;
+use std::os::raw::c_int;
 
 /// Encodes a slice of bytes to a base64 string.
 ///

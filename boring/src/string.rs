@@ -1,10 +1,10 @@
 use crate::ffi;
 use foreign_types::ForeignTypeRef;
-use libc::c_char;
 use std::convert::AsRef;
 use std::ffi::CStr;
 use std::fmt;
 use std::ops::Deref;
+use std::os::raw::c_char;
 use std::str;
 
 use crate::stack::Stackable;

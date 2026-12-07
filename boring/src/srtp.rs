@@ -1,8 +1,8 @@
 use crate::ffi;
 use crate::stack::Stackable;
 use foreign_types::ForeignTypeRef;
-use libc::c_ulong;
 use std::ffi::CStr;
+use std::os::raw::c_ulong;
 use std::str;
 
 /// fake free method, since SRTP_PROTECTION_PROFILE is static

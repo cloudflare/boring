@@ -1,8 +1,8 @@
 use crate::error::ErrorStack;
 use foreign_types::{ForeignType, ForeignTypeRef};
-use libc::{c_char, c_int, c_void};
 use std::any::Any;
 use std::fmt;
+use std::os::raw::{c_char, c_int, c_void};
 use std::panic::{self, AssertUnwindSafe};
 use std::slice;
 use std::sync::{Mutex, OnceLock};

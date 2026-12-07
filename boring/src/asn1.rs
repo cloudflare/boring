@@ -26,10 +26,11 @@
 //! ```
 use crate::ffi;
 use foreign_types::{ForeignType, ForeignTypeRef};
-use libc::{c_int, c_long, time_t};
+use libc::time_t;
 use std::cmp::Ordering;
 use std::ffi::CString;
 use std::fmt;
+use std::os::raw::{c_int, c_long};
 use std::ptr;
 use std::slice;
 use std::str;
