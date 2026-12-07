@@ -235,7 +235,7 @@ fn get_boringssl_cmake_config(config: &Config) -> cmake::Config {
     }
 
     // Add platform-specific parameters for cross-compilation.
-    match &*config.target_os {
+    let toolchain_file = match &*config.target_os {
         "android" => {
             // We need ANDROID_NDK_HOME to be set properly.
             let android_ndk_home = config
@@ -248,12 +248,11 @@ fn get_boringssl_cmake_config(config: &Config) -> cmake::Config {
                 boringssl_cmake.define(name, value);
             }
             let toolchain_file = android_ndk_home.join("build/cmake/android.toolchain.cmake");
-            eprintln!("android toolchain={}", toolchain_file.display());
-            boringssl_cmake.define("CMAKE_TOOLCHAIN_FILE", &toolchain_file);
 
             // 21 is the minimum level tested. You can give higher value.
             boringssl_cmake.define("CMAKE_SYSTEM_VERSION", "21");
             boringssl_cmake.define("CMAKE_ANDROID_STL_TYPE", "c++_shared");
+            Some(toolchain_file)
         }
 
         os @ ("macos" | "ios" | "tvos") => {
@@ -261,54 +260,46 @@ fn get_boringssl_cmake_config(config: &Config) -> cmake::Config {
                 eprintln!("{os} arch={} add {}={}", config.target_arch, name, value);
                 boringssl_cmake.define(name, value);
             }
+            None
         }
 
         "windows" if config.host.contains("windows") => {
             // BoringSSL's CMakeLists.txt isn't set up for cross-compiling using Visual Studio.
             // Disable assembly support so that it at least builds.
             boringssl_cmake.define("OPENSSL_NO_ASM", "YES");
+            None
         }
 
         "linux" => match &*config.target_arch {
-            "x86" => {
-                boringssl_cmake.define(
-                    "CMAKE_TOOLCHAIN_FILE",
-                    // `src_path` can be a path relative to the manifest dir, but
-                    // cmake hates that.
-                    config
-                        .manifest_dir
-                        .join(src_path)
-                        .join("util/32-bit-toolchain.cmake")
-                        .as_os_str(),
-                );
-            }
-            "aarch64" => {
-                boringssl_cmake.define(
-                    "CMAKE_TOOLCHAIN_FILE",
-                    config
-                        .manifest_dir
-                        .join("cmake/aarch64-linux.cmake")
-                        .as_os_str(),
-                );
-            }
-            "arm" => {
-                boringssl_cmake.define(
-                    "CMAKE_TOOLCHAIN_FILE",
-                    config
-                        .manifest_dir
-                        .join("cmake/armv7-linux.cmake")
-                        .as_os_str(),
-                );
-            }
+            // `src_path` can be a path relative to the manifest dir, but
+            // cmake hates that.
+            "x86" => Some(
+                config
+                    .manifest_dir
+                    .join(src_path)
+                    .join("util/32-bit-toolchain.cmake"),
+            ),
+            "aarch64" => Some(config.manifest_dir.join("cmake/aarch64-linux.cmake")),
+            "arm" => Some(config.manifest_dir.join("cmake/armv7-linux.cmake")),
             _ => {
                 println!(
                     "cargo:warning=no toolchain file configured by boring-sys for {}",
                     config.target
                 );
+                None
             }
         },
 
-        _ => {}
+        _ => None,
+    };
+
+    if let Some(toolchain_file) = toolchain_file {
+        eprintln!(
+            "{} toolchain={}",
+            config.target_os,
+            toolchain_file.display()
+        );
+        boringssl_cmake.define("CMAKE_TOOLCHAIN_FILE", toolchain_file);
     }
 
     boringssl_cmake
