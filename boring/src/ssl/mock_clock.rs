@@ -40,14 +40,14 @@ impl std::error::Error for SslMockClockError {}
 #[derive(Clone, Copy)]
 struct ThreadLocalMockClock {
     time: Duration,
-    timeval: libc::timeval,
+    timeval: ffi::timeval,
 }
 
 impl ThreadLocalMockClock {
     fn new(time: Duration) -> Result<Self, SslMockClockError> {
         Ok(Self {
             time,
-            timeval: libc::timeval {
+            timeval: ffi::timeval {
                 tv_sec: time
                     .as_secs()
                     .try_into()
@@ -75,9 +75,7 @@ unsafe extern "C" fn raw_thread_local_mock_time(
         .map(|clock| clock.timeval)
         .unwrap_or_default();
 
-    // BoringSSL passes a valid pointer to the platform's C `struct timeval`. On Windows the
-    // bindgen type is opaque, while `libc::timeval` provides the concrete Winsock layout.
-    unsafe { out_clock.cast::<libc::timeval>().write(clock) };
+    unsafe { out_clock.write(clock) };
 }
 
 impl SslContextBuilder {
