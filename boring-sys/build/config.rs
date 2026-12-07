@@ -145,11 +145,14 @@ impl Config {
 impl Features {
     fn from_env() -> Self {
         Self {
-            fips: cfg!(feature = "fips"),
-            rpk: cfg!(feature = "rpk"),
-            underscore_wildcards: cfg!(feature = "underscore-wildcards"),
-            allow_crl_extensions_bad_version: cfg!(feature = "allow-crl-extensions-bad-version"),
-            relax_cert_validation: cfg!(feature = "relax-cert-validation"),
+            fips: env::var_os("CARGO_FEATURE_FIPS").is_some(),
+            rpk: env::var_os("CARGO_FEATURE_RPK").is_some(),
+            underscore_wildcards: env::var_os("CARGO_FEATURE_UNDERSCORE_WILDCARDS").is_some(),
+            allow_crl_extensions_bad_version: env::var_os(
+                "CARGO_FEATURE_ALLOW_CRL_EXTENSIONS_BAD_VERSION",
+            )
+            .is_some(),
+            relax_cert_validation: env::var_os("CARGO_FEATURE_RELAX_CERT_VALIDATION").is_some(),
         }
     }
 
