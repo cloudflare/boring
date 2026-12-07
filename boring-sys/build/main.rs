@@ -323,25 +323,9 @@ fn get_boringssl_cmake_config(config: &Config) -> cmake::Config {
                 eprintln!("ios arch={} add {}={}", config.target_arch, name, value);
                 boringssl_cmake.define(name, value);
             }
-
-            // Bitcode is always on.
-            let bitcode_cflag = "-fembed-bitcode";
-
-            // Hack for Xcode 10.1.
-            let target_cflag = if config.target_arch == "x86_64" {
-                "-target x86_64-apple-ios-simulator"
-            } else {
-                ""
-            };
-
-            let cflag = format!("{bitcode_cflag} {target_cflag}");
-            boringssl_cmake.define("CMAKE_ASM_FLAGS", &cflag);
-            boringssl_cmake.cflag(&cflag);
         }
 
         "tvos" => {
-            // Unlike the `ios` arm above, no bitcode flag: bitcode was deprecated in
-            // Xcode 14 and the tvOS targets postdate it, so the SDK never wants it.
             for (name, value) in cmake_params_apple(config) {
                 eprintln!("tvos arch={} add {}={}", config.target_arch, name, value);
                 boringssl_cmake.define(name, value);
