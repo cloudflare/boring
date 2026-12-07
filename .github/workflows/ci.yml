@@ -341,7 +341,7 @@ jobs:
       id: test-cache-restore
       with:
         path: .cache/build-dir
-        key: wintest-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
+        key: wintest-${{ matrix.target }}-${{ hashFiles('Cargo.lock', 'boring-sys/build/**/*.rs') }}
     - name: Build tests
       # We `build` because we want the linker to verify we are cross-compiling correctly for check-only targets.
       run: cargo build -vv --target ${{ matrix.target }} --tests ${{ matrix.extra_test_args }}
