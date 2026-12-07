@@ -264,6 +264,15 @@ fn get_boringssl_cmake_config(config: &Config) -> cmake::Config {
             None
         }
 
+        "windows" if config.target_arch == "x86" => {
+            // cmake-rs uses uppercase X86 for 32-bit Windows, but BoringSSL's
+            // NASM selection is case-sensitive. Defining the system name
+            // prevents cmake-rs from replacing this processor override.
+            boringssl_cmake.define("CMAKE_SYSTEM_NAME", "Windows");
+            boringssl_cmake.define("CMAKE_SYSTEM_PROCESSOR", "x86");
+            None
+        }
+
         "windows" if config.target_arch == "aarch64" && config.target_env == "msvc" => {
             // BoringSSL does not support Windows ARM64 assembly with MSVC.
             boringssl_cmake.define("OPENSSL_NO_ASM", "YES");
