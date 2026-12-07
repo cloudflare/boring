@@ -1096,6 +1096,12 @@ pub enum SslInfoCallbackValue {
     Alert(SslInfoCallbackAlert),
 }
 
+/// A session ticket key name.
+pub type TicketKeyName = [u8; ffi::SSL_TICKET_KEY_NAME_LEN as usize];
+
+/// A session ticket initialization vector.
+pub type TicketKeyIv = [u8; ffi::EVP_MAX_IV_LENGTH as usize];
+
 /// Ticket key callback status.
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum TicketKeyCallbackResult {
@@ -1400,8 +1406,8 @@ impl SslContextBuilder {
     where
         F: Fn(
                 &SslRef,
-                &mut [u8; 16],
-                &mut [u8; ffi::EVP_MAX_IV_LENGTH as usize],
+                &mut TicketKeyName,
+                &mut TicketKeyIv,
                 &mut CipherCtxRef,
                 &mut HmacCtxRef,
                 bool,
