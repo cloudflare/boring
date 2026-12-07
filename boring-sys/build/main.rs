@@ -255,6 +255,12 @@ fn get_boringssl_cmake_config(config: &Config) -> cmake::Config {
     }
 
     if config.host == config.target {
+        if let Some(toolchain) = &config.env.compiler_external_toolchain {
+            println!(
+                "cargo:warning={} is ignored because the build is not cross-compiling",
+                toolchain.name
+            );
+        }
         return boringssl_cmake;
     }
 
@@ -277,9 +283,9 @@ fn get_boringssl_cmake_config(config: &Config) -> cmake::Config {
 
     if let Some(toolchain) = &config.env.compiler_external_toolchain {
         boringssl_cmake
-            .define("CMAKE_C_COMPILER_EXTERNAL_TOOLCHAIN", toolchain)
-            .define("CMAKE_CXX_COMPILER_EXTERNAL_TOOLCHAIN", toolchain)
-            .define("CMAKE_ASM_COMPILER_EXTERNAL_TOOLCHAIN", toolchain);
+            .define("CMAKE_C_COMPILER_EXTERNAL_TOOLCHAIN", &toolchain.value)
+            .define("CMAKE_CXX_COMPILER_EXTERNAL_TOOLCHAIN", &toolchain.value)
+            .define("CMAKE_ASM_COMPILER_EXTERNAL_TOOLCHAIN", &toolchain.value);
     }
 
     // Add platform-specific parameters for cross-compilation.

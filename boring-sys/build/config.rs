@@ -25,13 +25,18 @@ pub(crate) struct Features {
     pub(crate) relax_cert_validation: bool,
 }
 
+pub(crate) struct ResolvedEnvVar<T> {
+    pub(crate) name: String,
+    pub(crate) value: T,
+}
+
 pub(crate) struct Env {
     pub(crate) path: Option<PathBuf>,
     pub(crate) include_path: Option<PathBuf>,
     pub(crate) source_path: Option<PathBuf>,
     pub(crate) assume_patched: bool,
     pub(crate) sysroot: Option<PathBuf>,
-    pub(crate) compiler_external_toolchain: Option<PathBuf>,
+    pub(crate) compiler_external_toolchain: Option<ResolvedEnvVar<PathBuf>>,
     pub(crate) debug: Option<OsString>,
     pub(crate) opt_level: Option<OsString>,
     pub(crate) android_ndk_home: Option<PathBuf>,
@@ -155,14 +160,27 @@ impl Env {
         let var_prefix = if host == target { "HOST" } else { "TARGET" };
         let target_with_underscores = target.replace('-', "_");
 
-        let target_only_var = |name: &str| {
-            var(&format!("{name}_{target}"))
-                .or_else(|| var(&format!("{name}_{target_with_underscores}")))
-                .or_else(|| var(&format!("{var_prefix}_{name}")))
+        let target_only_var_with_name = |name: &str| {
+            [
+                format!("{name}_{target}"),
+                format!("{name}_{target_with_underscores}"),
+                format!("{var_prefix}_{name}"),
+            ]
+            .into_iter()
+            .find_map(|name| var(&name).map(|value| ResolvedEnvVar { name, value }))
         };
-        let target_var = |name: &str| target_only_var(name).or_else(|| var(name));
+        let target_var_with_name = |name: &str| {
+            target_only_var_with_name(name).or_else(|| {
+                var(name).map(|value| ResolvedEnvVar {
+                    name: name.to_owned(),
+                    value,
+                })
+            })
+        };
+        let target_only_var = |name: &str| target_only_var_with_name(name).map(|var| var.value);
+        let target_var = |name: &str| target_var_with_name(name).map(|var| var.value);
 
-        let boringssl_var = |name: &str| {
+        let boringssl_var_with_name = |name: &str| {
             const BORING_BSSL_PREFIX: &str = "BORING_BSSL_";
             const BORING_BSSL_FIPS_PREFIX: &str = "BORING_BSSL_FIPS_";
 
@@ -170,10 +188,10 @@ impl Env {
             // to help look for them in the repository.
             assert!(name.starts_with(BORING_BSSL_PREFIX));
 
-            let non_fips = target_var(name);
+            let non_fips = target_var_with_name(name);
             if is_fips_like {
                 let fips_name = name.replace(BORING_BSSL_PREFIX, BORING_BSSL_FIPS_PREFIX);
-                let fips = target_var(&fips_name);
+                let fips = target_var_with_name(&fips_name);
                 if fips.is_none() && non_fips.is_some() {
                     println!("cargo:warning=env var {name} ignored, because FIPS is enabled. Set {fips_name} instead.");
                 }
@@ -182,6 +200,7 @@ impl Env {
                 non_fips
             }
         };
+        let boringssl_var = |name: &str| boringssl_var_with_name(name).map(|var| var.value);
 
         Self {
             path: boringssl_var("BORING_BSSL_PATH").map(PathBuf::from), // gets BORING_BSSL_FIPS_PATH if fips is enabled
@@ -190,8 +209,13 @@ impl Env {
             assume_patched: boringssl_var("BORING_BSSL_ASSUME_PATCHED") // gets BORING_BSSL_FIPS_ASSUME_PATCHED if fips is enabled
                 .is_some_and(|v| !v.is_empty()),
             sysroot: boringssl_var("BORING_BSSL_SYSROOT").map(PathBuf::from), // gets BORING_BSSL_FIPS_SYSROOT if fips is enabled
-            compiler_external_toolchain: boringssl_var("BORING_BSSL_COMPILER_EXTERNAL_TOOLCHAIN") // gets BORING_BSSL_FIPS_COMPILER_EXTERNAL_TOOLCHAIN if fips is enabled
-                .map(PathBuf::from),
+            compiler_external_toolchain: boringssl_var_with_name(
+                "BORING_BSSL_COMPILER_EXTERNAL_TOOLCHAIN",
+            ) // gets BORING_BSSL_FIPS_COMPILER_EXTERNAL_TOOLCHAIN if fips is enabled
+            .map(|var| ResolvedEnvVar {
+                name: var.name,
+                value: PathBuf::from(var.value),
+            }),
             debug: target_var("DEBUG"),
             opt_level: target_var("OPT_LEVEL"),
             android_ndk_home: target_var("ANDROID_NDK_HOME").map(Into::into),
