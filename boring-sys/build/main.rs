@@ -411,77 +411,38 @@ fn ensure_patches_applied(config: &Config) -> io::Result<()> {
     }
 
     let mut lock_file = LockFile::open(&config.out_dir.join(".patch_lock"))?;
-    let src_path = get_boringssl_source_path(config);
-    let has_git = src_path.join(".git").exists();
-    let patch_backend = find_patch_backend()?;
-
     lock_file.lock()?;
-
-    // NOTE: init git in the copied files, so we can apply patches
-    if !has_git && matches!(patch_backend, PatchBackend::Git) {
-        run_command(git_command().arg("init").current_dir(src_path))?;
-    }
 
     if config.features.allow_crl_extensions_bad_version {
         println!(
             "cargo:warning=applying the patch for disabling CRL version \
             validation for extensions"
         );
-        apply_patch(config, patch_backend, "bad-cert-verification.patch")?;
+        apply_patch(config, "bad-cert-verification.patch")?;
     }
 
     println!("cargo:warning=applying post quantum crypto patch to boringssl");
-    apply_patch(config, patch_backend, "boring-pq.patch")?;
+    apply_patch(config, "boring-pq.patch")?;
 
     if config.features.rpk {
         println!("cargo:warning=applying RPK patch to boringssl");
-        apply_patch(config, patch_backend, "rpk.patch")?;
+        apply_patch(config, "rpk.patch")?;
     }
 
     if config.features.underscore_wildcards {
         println!("cargo:warning=applying underscore wildcards patch to boringssl");
-        apply_patch(config, patch_backend, "underscore-wildcards.patch")?;
+        apply_patch(config, "underscore-wildcards.patch")?;
     }
 
     if config.features.relax_cert_validation {
         println!("cargo:warning=applying RSA key-usage enforcement relaxation patch");
-        apply_patch(config, patch_backend, "relax-cert-validation.patch")?;
+        apply_patch(config, "relax-cert-validation.patch")?;
     }
 
     Ok(())
 }
 
-#[derive(Clone, Copy)]
-enum PatchBackend {
-    Git,
-    Patch,
-}
-
-fn find_patch_backend() -> io::Result<PatchBackend> {
-    if command_exists(git_command())? {
-        return Ok(PatchBackend::Git);
-    }
-    if command_exists(Command::new("patch"))? {
-        return Ok(PatchBackend::Patch);
-    }
-
-    Err(io::Error::new(
-        io::ErrorKind::NotFound,
-        "neither git nor patch is available to apply BoringSSL patches",
-    ))
-}
-
-fn command_exists(mut command: Command) -> io::Result<bool> {
-    // A successful spawn is enough. Some patch implementations do not provide
-    // a portable version flag and may exit unsuccessfully with no input.
-    match command.output() {
-        Ok(_) => Ok(true),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error),
-    }
-}
-
-fn apply_patch(config: &Config, backend: PatchBackend, patch_name: &str) -> io::Result<()> {
+fn apply_patch(config: &Config, patch_name: &str) -> io::Result<()> {
     let src_path = get_boringssl_source_path(config);
     #[cfg(not(windows))]
     let cmd_path = config
@@ -493,13 +454,19 @@ fn apply_patch(config: &Config, backend: PatchBackend, patch_name: &str) -> io::
     #[cfg(windows)]
     let cmd_path = config.manifest_dir.join("patches").join(patch_name);
 
-    match backend {
-        PatchBackend::Git => apply_patch_with_git(src_path, &cmd_path, config.is_bazel),
-        PatchBackend::Patch => apply_patch_with_patch(src_path, &cmd_path, config.is_bazel),
+    match apply_patch_with_git(src_path, &cmd_path, config.is_bazel) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            apply_patch_with_patch(src_path, &cmd_path, config.is_bazel)
+        }
+        res => res,
     }
 }
 
 fn apply_patch_with_git(src_path: &Path, patch_path: &Path, is_bazel: bool) -> io::Result<()> {
+    if !src_path.join(".git").exists() {
+        run_command(git_command().arg("init").current_dir(src_path))?;
+    }
+
     let mut command = git_command();
     command.args(["apply", "-v", "--whitespace=fix"]);
     if is_bazel {
