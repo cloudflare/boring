@@ -9,7 +9,7 @@ use super::{
 use crate::error::ErrorStack;
 use crate::ffi;
 use crate::hmac::HmacCtxRef;
-use crate::ssl::TicketKeyCallbackResult;
+use crate::ssl::{TicketKeyCallbackResult, TicketKeyIv, TicketKeyName};
 use crate::symm::CipherCtxRef;
 use crate::x509::{X509StoreContext, X509StoreContextRef};
 use foreign_types::ForeignType;
@@ -288,8 +288,8 @@ pub(super) unsafe extern "C" fn raw_ticket_key<F>(
 where
     F: Fn(
             &SslRef,
-            &mut [u8; 16],
-            &mut [u8; ffi::EVP_MAX_IV_LENGTH as usize],
+            &mut TicketKeyName,
+            &mut TicketKeyIv,
             &mut CipherCtxRef,
             &mut HmacCtxRef,
             bool,
@@ -307,13 +307,12 @@ where
         .expect("expected session resumption callback");
 
     // SAFETY: the callback guarantees that key_name is 16 bytes
-    let key_name =
-        unsafe { to_uninit(key_name.cast::<[u8; ffi::SSL_TICKET_KEY_NAME_LEN as usize]>()) };
+    let key_name = unsafe { to_uninit(key_name.cast::<TicketKeyName>()) };
 
     // SAFETY: the callback provides 16 bytes iv
     //
     // https://github.com/google/boringssl/blob/main/ssl/ssl_session.cc#L331
-    let iv = unsafe { to_uninit(iv.cast::<[u8; ffi::EVP_MAX_IV_LENGTH as usize]>()) };
+    let iv = unsafe { to_uninit(iv.cast::<TicketKeyIv>()) };
 
     // When encrypting a new ticket, encrypt will be one.
     let encrypt = encrypt == 1;

@@ -62,6 +62,9 @@ use crate::error::ErrorStack;
 use crate::nid::Nid;
 use crate::{cvt, cvt_p, try_int};
 
+/// An initialization vector accepted by [`CipherCtxRef`].
+pub type CipherIv = [u8; ffi::EVP_MAX_IV_LENGTH as usize];
+
 #[derive(Copy, Clone)]
 pub enum Mode {
     Encrypt,
@@ -83,7 +86,7 @@ impl CipherCtxRef {
         &mut self,
         cipher: &Cipher,
         key: &[u8],
-        iv: &[u8; ffi::EVP_MAX_IV_LENGTH as usize],
+        iv: &CipherIv,
     ) -> Result<(), ErrorStack> {
         ffi::init();
 
@@ -110,7 +113,7 @@ impl CipherCtxRef {
         &mut self,
         cipher: &Cipher,
         key: &[u8],
-        iv: &[u8; ffi::EVP_MAX_IV_LENGTH as usize],
+        iv: &CipherIv,
     ) -> Result<(), ErrorStack> {
         ffi::init();
 

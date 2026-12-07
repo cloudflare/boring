@@ -1,5 +1,4 @@
 use super::server::Server;
-use crate::ffi;
 use crate::ssl::test::MessageDigest;
 use crate::ssl::HmacCtxRef;
 use crate::ssl::Ssl;
@@ -9,7 +8,7 @@ use crate::ssl::SslMethod;
 use crate::ssl::SslRef;
 use crate::ssl::SslSession;
 use crate::ssl::SslSessionCacheMode;
-use crate::ssl::TicketKeyCallbackResult;
+use crate::ssl::{TicketKeyCallbackResult, TicketKeyIv, TicketKeyName};
 use crate::symm::Cipher;
 use crate::symm::CipherCtxRef;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -65,8 +64,8 @@ fn ticket_key_callback_uses_initial_context_after_context_swap() {
     ) -> Box<
         dyn Fn(
                 &SslRef,
-                &mut [u8; 16],
-                &mut [u8; ffi::EVP_MAX_IV_LENGTH as usize],
+                &mut TicketKeyName,
+                &mut TicketKeyIv,
                 &mut CipherCtxRef,
                 &mut HmacCtxRef,
                 bool,
@@ -211,15 +210,15 @@ fn custom_callback_unrecognized_decryption_ticket() {
 // TicketKeyCallbackResult::Noop in decryption mode.
 fn test_noop_tickey_key_callback(
     _ssl: &SslRef,
-    key_name: &mut [u8; 16],
-    iv: &mut [u8; ffi::EVP_MAX_IV_LENGTH as usize],
+    key_name: &mut TicketKeyName,
+    iv: &mut TicketKeyIv,
     evp_ctx: &mut CipherCtxRef,
     hmac_ctx: &mut HmacCtxRef,
     encrypt: bool,
 ) -> TicketKeyCallbackResult {
     // These should only be used for testing purposes.
-    const TEST_KEY_NAME: [u8; 16] = [5; 16];
-    const TEST_CBC_IV: [u8; ffi::EVP_MAX_IV_LENGTH as usize] = [1; ffi::EVP_MAX_IV_LENGTH as usize];
+    const TEST_KEY_NAME: TicketKeyName = [5; 16];
+    const TEST_CBC_IV: TicketKeyIv = [1; 16];
     const TEST_AES_128_CBC_KEY: [u8; 16] = [2; 16];
     const TEST_HMAC_KEY: [u8; 32] = [3; 32];
 
@@ -257,15 +256,15 @@ fn test_noop_tickey_key_callback(
 // Custom callback to encrypt and decrypt session tickets
 fn test_success_tickey_key_callback(
     _ssl: &SslRef,
-    key_name: &mut [u8; 16],
-    iv: &mut [u8; ffi::EVP_MAX_IV_LENGTH as usize],
+    key_name: &mut TicketKeyName,
+    iv: &mut TicketKeyIv,
     evp_ctx: &mut CipherCtxRef,
     hmac_ctx: &mut HmacCtxRef,
     encrypt: bool,
 ) -> TicketKeyCallbackResult {
     // These should only be used for testing purposes.
-    const TEST_KEY_NAME: [u8; 16] = [5; 16];
-    const TEST_CBC_IV: [u8; ffi::EVP_MAX_IV_LENGTH as usize] = [1; ffi::EVP_MAX_IV_LENGTH as usize];
+    const TEST_KEY_NAME: TicketKeyName = [5; 16];
+    const TEST_CBC_IV: TicketKeyIv = [1; 16];
     const TEST_AES_128_CBC_KEY: [u8; 16] = [2; 16];
     const TEST_HMAC_KEY: [u8; 32] = [3; 32];
 
