@@ -1053,6 +1053,125 @@ pub fn select_next_proto<'a>(server: &'a [u8], client: &'a [u8]) -> Option<&'a [
     }
 }
 
+/// The content type of a protocol message observed by a message callback.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
+pub struct SslContentType(c_int);
+
+impl SslContentType {
+    /// A ChangeCipherSpec message.
+    pub const CHANGE_CIPHER_SPEC: Self = Self(ffi::SSL3_RT_CHANGE_CIPHER_SPEC);
+
+    /// An alert message.
+    pub const ALERT: Self = Self(ffi::SSL3_RT_ALERT);
+
+    /// A complete handshake message, including its four-byte header.
+    pub const HANDSHAKE: Self = Self(ffi::SSL3_RT_HANDSHAKE);
+
+    /// A DTLS acknowledgement.
+    pub const ACK: Self = Self(ffi::SSL3_RT_ACK);
+
+    /// A TLS or DTLS record header.
+    pub const HEADER: Self = Self(ffi::SSL3_RT_HEADER);
+
+    /// A plaintext ClientHelloInner, including its handshake header and reconstructed outer
+    /// extensions.
+    pub const CLIENT_HELLO_INNER: Self = Self(ffi::SSL3_RT_CLIENT_HELLO_INNER);
+
+    /// A legacy SSLv2-compatible ClientHello.
+    pub const V2_CLIENT_HELLO: Self = Self(0);
+
+    /// Returns the raw native value.
+    #[must_use]
+    pub fn as_raw(&self) -> c_int {
+        self.0
+    }
+}
+
+/// A protocol message observed by a message callback.
+///
+/// Handshake messages are observed in plaintext, including TLS 1.3 messages which are encrypted
+/// on the wire.
+#[derive(Debug, Copy, Clone)]
+pub struct SslMessage<'a> {
+    written: bool,
+    version: c_int,
+    content_type: SslContentType,
+    bytes: &'a [u8],
+}
+
+impl<'a> SslMessage<'a> {
+    /// Returns whether this side sent the message rather than received it.
+    #[must_use]
+    pub fn is_written(&self) -> bool {
+        self.written
+    }
+
+    /// Returns the protocol version, or zero for record headers.
+    #[must_use]
+    pub fn version(&self) -> c_int {
+        self.version
+    }
+
+    /// Returns the message's content type.
+    #[must_use]
+    pub fn content_type(&self) -> SslContentType {
+        self.content_type
+    }
+
+    /// Returns the message bytes.
+    ///
+    /// Handshake messages begin with the handshake type and three-byte length.
+    #[must_use]
+    pub fn bytes(&self) -> &'a [u8] {
+        self.bytes
+    }
+
+    /// Returns the handshake message type for handshake messages.
+    #[must_use]
+    pub fn handshake_type(&self) -> Option<u8> {
+        if self.content_type == SslContentType::HANDSHAKE
+            || self.content_type == SslContentType::CLIENT_HELLO_INNER
+        {
+            self.bytes.first().copied()
+        } else {
+            None
+        }
+    }
+
+    /// Wraps the arguments of a BoringSSL message callback.
+    ///
+    /// # Safety
+    ///
+    /// If `len` is non-zero, `buf` must point to `len` initialized bytes in one allocation which
+    /// remains live and unmodified for `'a`.
+    unsafe fn from_raw(
+        write_p: c_int,
+        version: c_int,
+        content_type: c_int,
+        buf: *const std::ffi::c_void,
+        len: usize,
+    ) -> Self {
+        let bytes = if len == 0 {
+            &[]
+        } else {
+            assert!(!buf.is_null(), "BUG: non-empty SSL message has no buffer");
+            assert!(
+                len <= isize::MAX as usize,
+                "SSL message exceeds Rust slice bounds"
+            );
+            // SAFETY: guaranteed by the caller and checked above.
+            unsafe { slice::from_raw_parts(buf.cast(), len) }
+        };
+
+        Self {
+            written: write_p != 0,
+            version,
+            content_type: SslContentType(content_type),
+            bytes,
+        }
+    }
+}
+
 /// Options controlling the behavior of the info callback.
 #[derive(Debug, PartialEq, Eq, Clone, Copy, PartialOrd, Ord, Hash)]
 pub struct SslInfoCallbackMode(i32);
@@ -2417,6 +2536,22 @@ impl SslContextBuilder {
         unsafe {
             self.replace_ex_data(SslContext::cached_ex_index::<F>(), callback);
             ffi::SSL_CTX_set_info_callback(self.as_ptr(), Some(callbacks::raw_info_callback::<F>));
+        }
+    }
+
+    /// Sets a callback which observes protocol messages for connections created from this context.
+    ///
+    /// The callback runs synchronously inside the handshake and record layer. It does not observe
+    /// application data bodies.
+    #[corresponds(SSL_CTX_set_msg_callback)]
+    pub fn set_msg_callback<F>(&mut self, callback: F)
+    where
+        F: Fn(&SslRef, SslMessage<'_>) + Send + Sync + 'static,
+    {
+        unsafe {
+            self.replace_ex_data(SslContext::cached_ex_index::<F>(), callback);
+            ffi::SSL_CTX_set_msg_callback_arg(self.as_ptr(), self.as_ptr().cast());
+            ffi::SSL_CTX_set_msg_callback(self.as_ptr(), Some(callbacks::raw_msg_callback::<F>));
         }
     }
 
