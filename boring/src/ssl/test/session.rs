@@ -4,6 +4,7 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
 use crate::ffi;
 use crate::ssl::test::server::Server;
@@ -334,6 +335,47 @@ fn connect_with_session(
     unsafe { ssl.set_session(session).unwrap() };
     let socket = TcpStream::connect(addr).unwrap();
     ssl.connect(socket).unwrap()
+}
+
+#[test]
+fn session_psk_dhe_timeout() {
+    const TIMEOUT: u32 = 1234;
+
+    // The client observes the mock clock, so the session's timestamp is deterministic.
+    SslContextBuilder::set_thread_local_mock_clock(Duration::from_secs(1_000_000)).unwrap();
+
+    let mut server = Server::builder();
+    server
+        .ctx()
+        .set_min_proto_version(Some(SslVersion::TLS1_3))
+        .unwrap();
+    server.ctx().set_session_psk_dhe_timeout(TIMEOUT);
+    let server = server.build();
+
+    let sessions = Arc::new(Mutex::new(Vec::new()));
+    let mut client = server.client();
+    client
+        .ctx()
+        .set_min_proto_version(Some(SslVersion::TLS1_3))
+        .unwrap();
+    client
+        .ctx()
+        .set_session_cache_mode(SslSessionCacheMode::CLIENT);
+    client.ctx().use_thread_local_mock_clock(true).unwrap();
+    let callback_sessions = sessions.clone();
+    client.ctx().set_new_session_callback(move |_, session| {
+        callback_sessions.lock().unwrap().push(session);
+    });
+
+    client.connect();
+
+    let sessions = sessions.lock().unwrap();
+    assert!(!sessions.is_empty());
+    for session in &*sessions {
+        assert!(session.ticket().is_some());
+        assert_eq!(session.time(), 1_000_000);
+        assert_eq!(session.timeout(), TIMEOUT);
+    }
 }
 
 #[test]
