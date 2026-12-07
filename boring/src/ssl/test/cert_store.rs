@@ -1,4 +1,5 @@
-use foreign_types::ForeignType;
+use foreign_types::{ForeignType, ForeignTypeRef};
+use std::path::Path;
 
 use crate::ssl::{SslContext, SslMethod};
 use crate::x509::store::X509StoreBuilder;
@@ -57,4 +58,27 @@ fn shared_store_mutation_returns_error() {
     ctx.set_cert_store_ref(&shared);
 
     assert!(ctx.try_cert_store_mut().is_err());
+}
+
+#[test]
+fn shared_store_loading_returns_errors() {
+    let mut ctx = SslContext::builder(SslMethod::tls()).unwrap();
+    let shared = X509StoreBuilder::new().unwrap().build();
+    ctx.set_cert_store_ref(&shared);
+
+    assert!(!ctx
+        .set_default_verify_paths()
+        .unwrap_err()
+        .errors()
+        .is_empty());
+    assert!(!ctx
+        .set_ca_file(Path::new("unused"))
+        .unwrap_err()
+        .errors()
+        .is_empty());
+    assert!(!ctx
+        .load_verify_locations(Some(Path::new("unused")), None)
+        .unwrap_err()
+        .errors()
+        .is_empty());
 }
