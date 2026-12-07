@@ -83,6 +83,8 @@ unsafe extern "C" fn raw_thread_local_mock_time(
 impl SslContextBuilder {
     /// Sets the mock clock for the current thread to `time`, measured from the Unix epoch.
     ///
+    /// This function is intended only for testing.
+    ///
     /// Sub-microsecond precision is retained when the clock is advanced, but BoringSSL observes
     /// the clock at microsecond precision.
     pub fn set_thread_local_mock_clock(time: Duration) -> Result<(), SslMockClockError> {
@@ -93,6 +95,8 @@ impl SslContextBuilder {
     }
 
     /// Advances the mock clock for the current thread by `delta`.
+    ///
+    /// This function is intended only for testing.
     ///
     /// The clock is left unchanged if it has not been set or the resulting timestamp cannot be
     /// represented by the platform's `timeval`.
@@ -113,6 +117,8 @@ impl SslContextBuilder {
     }
 
     /// Configures whether this context uses the mock clock for the current thread.
+    ///
+    /// This function is intended only for testing.
     ///
     /// All contexts configured this way on a thread share the same clock. Connections must be used
     /// on the thread where the clock was set and advanced. Enabling the clock fails without
