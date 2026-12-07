@@ -11,6 +11,13 @@ It supports [FIPS-compatible builds of BoringSSL](https://boringssl.googlesource
 as well as [Post-Quantum crypto](https://datatracker.ietf.org/doc/draft-ietf-tls-ecdhe-mlkem/)
 and [Raw Public Key](https://docs.rs/boring/latest/boring/ssl/struct.SslRef.html#method.peer_pubkey) extensions.
 
+## BoringSSL version
+
+By default, `boring-sys` builds the BoringSSL revision recorded by the
+[`boring-sys/deps/boringssl`](https://github.com/cloudflare/boring/tree/master/boring-sys/deps/boringssl)
+git submodule. The revision is pinned in this repository instead of tracking BoringSSL `master`
+at build time. Set `BORING_BSSL_PATH` to build against a different BoringSSL source tree.
+
 ## Documentation
  - Boring API: <https://docs.rs/boring>
  - tokio TLS adapters: <https://docs.rs/tokio-boring>
