@@ -1444,7 +1444,7 @@ impl SslContextBuilder {
     /// Sets a custom certificate store for verifying peer certificates.
     #[corresponds(SSL_CTX_set0_verify_cert_store)]
     pub fn set_verify_cert_store(&mut self, cert_store: X509Store) -> Result<(), ErrorStack> {
-        self.ctx.check_x509();
+        self.ctx.try_check_x509()?;
 
         unsafe {
             cvt(ffi::SSL_CTX_set0_verify_cert_store(
@@ -1527,7 +1527,7 @@ impl SslContextBuilder {
     /// if present, or defaults specified at OpenSSL build time otherwise.
     #[corresponds(SSL_CTX_set_default_verify_paths)]
     pub fn set_default_verify_paths(&mut self) -> Result<(), ErrorStack> {
-        self.ctx.check_x509();
+        self.ctx.try_check_x509()?;
 
         unsafe { cvt(ffi::SSL_CTX_set_default_verify_paths(self.as_ptr())) }
     }
@@ -1547,7 +1547,7 @@ impl SslContextBuilder {
         ca_file: Option<&Path>,
         ca_path: Option<&Path>,
     ) -> Result<(), ErrorStack> {
-        self.ctx.check_x509();
+        self.ctx.try_check_x509()?;
 
         let ca_file = ca_file.map(path_to_cstring).transpose()?;
         let ca_path = ca_path.map(path_to_cstring).transpose()?;
@@ -1579,7 +1579,7 @@ impl SslContextBuilder {
     /// requesting client-side TLS authentication.
     #[corresponds(SSL_CTX_add_client_CA)]
     pub fn add_client_ca(&mut self, cacert: &X509Ref) -> Result<(), ErrorStack> {
-        self.ctx.check_x509();
+        self.ctx.try_check_x509()?;
 
         unsafe { cvt(ffi::SSL_CTX_add_client_CA(self.as_ptr(), cacert.as_ptr())) }
     }
@@ -1615,7 +1615,7 @@ impl SslContextBuilder {
         file: P,
         file_type: SslFiletype,
     ) -> Result<(), ErrorStack> {
-        self.ctx.check_x509();
+        self.ctx.try_check_x509()?;
 
         let file = path_to_cstring(file.as_ref())?;
         unsafe {
@@ -1681,7 +1681,7 @@ impl SslContextBuilder {
     /// `set_certificate` to a trusted root.
     #[corresponds(SSL_CTX_add_extra_chain_cert)]
     pub fn add_extra_chain_cert(&mut self, cert: X509) -> Result<(), ErrorStack> {
-        self.ctx.check_x509();
+        self.ctx.try_check_x509()?;
 
         unsafe {
             cvt(ffi::SSL_CTX_add_extra_chain_cert(
@@ -2731,10 +2731,18 @@ impl SslContextRef {
 
     #[track_caller]
     fn check_x509(&self) {
-        assert!(
-            self.has_x509_support(),
-            "This context is not configured for X.509 certificates"
-        );
+        self.try_check_x509()
+            .expect("context must be configured for X.509 certificates");
+    }
+
+    fn try_check_x509(&self) -> Result<(), ErrorStack> {
+        if self.has_x509_support() {
+            Ok(())
+        } else {
+            Err(ErrorStack::internal_error_str(
+                "This context is not configured for X.509 certificates",
+            ))
+        }
     }
 
     /// Registers a list of ECH keys on the context. This list should contain new and old
@@ -3690,7 +3698,7 @@ impl SslRef {
     /// Sets a custom certificate store for verifying peer certificates.
     #[corresponds(SSL_set0_verify_cert_store)]
     pub fn set_verify_cert_store(&mut self, cert_store: X509Store) -> Result<(), ErrorStack> {
-        self.ssl_context().check_x509();
+        self.ssl_context().try_check_x509()?;
 
         unsafe {
             cvt(ffi::SSL_set0_verify_cert_store(
@@ -4168,11 +4176,11 @@ impl SslRef {
     /// It is most commonly used in the Server Name Indication (SNI) callback.
     #[corresponds(SSL_set_SSL_CTX)]
     pub fn set_ssl_context(&mut self, ctx: &SslContextRef) -> Result<(), ErrorStack> {
-        assert_eq!(
-            self.ssl_context().has_x509_support(),
-            ctx.has_x509_support(),
-            "X.509 certificate support in old and new contexts doesn't match",
-        );
+        if self.ssl_context().has_x509_support() != ctx.has_x509_support() {
+            return Err(ErrorStack::internal_error_str(
+                "X.509 certificate support in old and new contexts doesn't match",
+            ));
+        }
 
         let session_ctx = if self.ex_data(*SESSION_CTX_INDEX).is_none() {
             Some(self.ssl_context().to_owned())

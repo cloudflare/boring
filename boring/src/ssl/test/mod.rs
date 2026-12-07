@@ -509,6 +509,53 @@ fn shared_store_must_not_be_mutated() {
 }
 
 #[test]
+fn x509_operations_return_errors_without_x509() {
+    let method = unsafe { SslMethod::tls_with_buffer() };
+    let mut ctx = SslContext::builder(method).unwrap();
+    let cert = X509::from_pem(CERT).unwrap();
+
+    let errors = [
+        ctx.set_verify_cert_store(X509StoreBuilder::new().unwrap().build())
+            .unwrap_err(),
+        ctx.set_default_verify_paths().unwrap_err(),
+        ctx.load_verify_locations(Some(Path::new("unused")), None)
+            .unwrap_err(),
+        ctx.add_client_ca(&cert).unwrap_err(),
+        ctx.set_certificate_file(Path::new("unused"), SslFiletype::PEM)
+            .unwrap_err(),
+        ctx.add_extra_chain_cert(cert).unwrap_err(),
+    ];
+
+    for error in errors {
+        assert!(error
+            .to_string()
+            .contains("not configured for X.509 certificates"));
+    }
+
+    let ctx = ctx.build();
+    let mut ssl = Ssl::new(&ctx).unwrap();
+    let error = ssl
+        .set_verify_cert_store(X509StoreBuilder::new().unwrap().build())
+        .unwrap_err();
+    assert!(error
+        .to_string()
+        .contains("not configured for X.509 certificates"));
+}
+
+#[test]
+fn mismatched_context_certificate_support_returns_error() {
+    let x509_ctx = SslContext::builder(SslMethod::tls()).unwrap().build();
+    let method = unsafe { SslMethod::tls_with_buffer() };
+    let buffer_ctx = SslContext::builder(method).unwrap().build();
+    let mut ssl = Ssl::new(&x509_ctx).unwrap();
+
+    let error = ssl.set_ssl_context(&buffer_ctx).unwrap_err();
+    assert!(error
+        .to_string()
+        .contains("X.509 certificate support in old and new contexts doesn't match"));
+}
+
+#[test]
 fn test_select_cert_error() {
     let mut server = Server::builder();
     server.should_error();
