@@ -250,6 +250,10 @@ fn get_boringssl_cmake_config(config: &Config) -> cmake::Config {
         }
     }
 
+    if let Some(sysroot) = &config.env.sysroot {
+        boringssl_cmake.define("CMAKE_SYSROOT", sysroot);
+    }
+
     if config.host == config.target {
         return boringssl_cmake;
     }
@@ -269,10 +273,6 @@ fn get_boringssl_cmake_config(config: &Config) -> cmake::Config {
         if let Some(cxx) = &config.env.cxx {
             boringssl_cmake.define("CMAKE_CXX_COMPILER", cxx);
         }
-    }
-
-    if let Some(sysroot) = &config.env.sysroot {
-        boringssl_cmake.define("CMAKE_SYSROOT", sysroot);
     }
 
     if let Some(toolchain) = &config.env.compiler_external_toolchain {
