@@ -264,9 +264,8 @@ fn get_boringssl_cmake_config(config: &Config) -> cmake::Config {
             None
         }
 
-        "windows" if config.host.contains("windows") => {
-            // BoringSSL's CMakeLists.txt isn't set up for cross-compiling using Visual Studio.
-            // Disable assembly support so that it at least builds.
+        "windows" if config.target_arch == "aarch64" && config.target_env == "msvc" => {
+            // BoringSSL does not support Windows ARM64 assembly with MSVC.
             boringssl_cmake.define("OPENSSL_NO_ASM", "YES");
             None
         }
