@@ -459,6 +459,13 @@ foreign_type_and_impl_send_sync! {
 }
 
 impl Asn1StringRef {
+    /// Returns the ASN.1 type of this string.
+    #[corresponds(ASN1_STRING_type)]
+    #[must_use]
+    pub fn type_(&self) -> Asn1Type {
+        Asn1Type::from_raw(unsafe { ffi::ASN1_STRING_type(self.as_ptr()) })
+    }
+
     /// Converts the ASN.1 underlying format to UTF8
     ///
     /// ASN.1 strings may utilize UTF-16, ASCII, BMP, or UTF8.  This is important to
@@ -847,6 +854,7 @@ mod tests {
         let string_ref: &Asn1StringRef = time_ref.as_ref();
 
         assert_eq!(string_ref.as_slice(), b"99991231235959Z");
+        assert_eq!(string_ref.type_(), Asn1Type::GENERALIZEDTIME);
     }
 
     #[test]
