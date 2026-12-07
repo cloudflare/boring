@@ -1,10 +1,13 @@
 use super::{SslContext, SslContextBuilder, SslRef};
+use crate::error::ErrorStack;
 use crate::ffi;
+use crate::hash::MessageDigest;
 use crate::hmac::HmacCtxRef;
-use crate::symm::CipherCtxRef;
+use crate::symm::{Cipher, CipherCtxRef};
 use foreign_types::ForeignTypeRef;
 use libc::c_int;
 use openssl_macros::corresponds;
+use std::marker::PhantomData;
 use std::mem::MaybeUninit;
 
 /// A session ticket key name.
@@ -14,6 +17,9 @@ pub type TicketKeyName = [u8; ffi::SSL_TICKET_KEY_NAME_LEN as usize];
 pub type TicketKeyIv = [u8; ffi::EVP_MAX_IV_LENGTH as usize];
 
 /// Ticket key callback status.
+///
+/// This type is retained for compatibility. New code should use [`TicketKeyOutcome`] with
+/// [`SslContextBuilder::set_ticket_key_handler`] instead.
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum TicketKeyCallbackResult {
     /// Abort the handshake.
@@ -24,9 +30,6 @@ pub enum TicketKeyCallbackResult {
     /// When in decryption mode, this indicates that the peer supplied session ticket was not
     /// recognized. When in encryption mode, this instructs boring to not send a session ticket.
     ///
-    /// # Note
-    ///
-    /// This is a decryption specific status code when using the submoduled BoringSSL.
     Noop,
 
     /// Resumption callback was successful.
@@ -60,6 +63,135 @@ impl From<TicketKeyCallbackResult> for c_int {
     }
 }
 
+/// A cipher context supplied when encrypting a new ticket.
+pub struct TicketEncryptCipherCtx<'a> {
+    ctx: &'a mut CipherCtxRef,
+    iv: &'a mut TicketKeyIv,
+}
+
+impl<'a> TicketEncryptCipherCtx<'a> {
+    /// Binds the key name, generates a fresh IV, and configures the context for ticket encryption.
+    pub fn init(
+        self,
+        key_name: TicketKeyName,
+        cipher: &Cipher,
+        key: &[u8],
+    ) -> Result<TicketEncryptCipherReady<'a>, ErrorStack> {
+        crate::rand::rand_bytes(self.iv)?;
+        self.ctx.init_encrypt(cipher, key, self.iv)?;
+        Ok(TicketEncryptCipherReady {
+            key_name,
+            ctx: PhantomData,
+        })
+    }
+}
+
+/// A cipher context supplied when decrypting a ticket.
+pub struct TicketDecryptCipherCtx<'a> {
+    ctx: &'a mut CipherCtxRef,
+    iv: &'a TicketKeyIv,
+}
+
+impl<'a> TicketDecryptCipherCtx<'a> {
+    /// Configures the context for ticket decryption.
+    pub fn init(
+        self,
+        cipher: &Cipher,
+        key: &[u8],
+    ) -> Result<TicketDecryptCipherReady<'a>, ErrorStack> {
+        self.ctx.init_decrypt(cipher, key, self.iv)?;
+        Ok(TicketDecryptCipherReady(PhantomData))
+    }
+}
+
+/// An HMAC context supplied to a ticket key handler.
+pub struct TicketHmacCtx<'a>(&'a mut HmacCtxRef);
+
+impl<'a> TicketHmacCtx<'a> {
+    fn new(ctx: &'a mut HmacCtxRef) -> Self {
+        Self(ctx)
+    }
+
+    /// Configures the context with a key and digest.
+    pub fn init(
+        self,
+        key: &[u8],
+        digest: &MessageDigest,
+    ) -> Result<TicketHmacReady<'a>, ErrorStack> {
+        self.0.init(key, digest)?;
+        Ok(TicketHmacReady(PhantomData))
+    }
+}
+
+/// Proof that a ticket encryption context was configured successfully with a bound key name.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub struct TicketEncryptCipherReady<'a> {
+    key_name: TicketKeyName,
+    ctx: PhantomData<&'a mut CipherCtxRef>,
+}
+
+impl TicketEncryptCipherReady<'_> {
+    fn key_name(&self) -> TicketKeyName {
+        self.key_name
+    }
+}
+
+/// Proof that a ticket decryption context was configured successfully.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub struct TicketDecryptCipherReady<'a>(PhantomData<&'a mut CipherCtxRef>);
+
+/// Proof that a ticket HMAC context was configured successfully.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub struct TicketHmacReady<'a>(PhantomData<&'a mut HmacCtxRef>);
+
+/// A ticket operation supplied to a ticket key handler.
+pub enum TicketKeyOperation<'a> {
+    /// Issue a new ticket.
+    Encrypt {
+        /// The ticket encryption context.
+        cipher: TicketEncryptCipherCtx<'a>,
+    },
+
+    /// Accept a ticket supplied by the peer.
+    Decrypt {
+        /// The key name read from the ticket.
+        key_name: &'a TicketKeyName,
+        /// The ticket decryption context.
+        cipher: TicketDecryptCipherCtx<'a>,
+    },
+}
+
+/// The outcome of a ticket key handler.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum TicketKeyOutcome<'a> {
+    /// Decline to issue or accept the ticket.
+    Decline,
+
+    /// Issue a new ticket using the configured contexts and bound key name.
+    Issue {
+        /// The configured ticket encryption context with its bound key name.
+        cipher: TicketEncryptCipherReady<'a>,
+        /// The configured ticket HMAC context.
+        hmac: TicketHmacReady<'a>,
+    },
+
+    /// Accept the presented ticket using the configured contexts.
+    Accept {
+        /// The configured ticket decryption context.
+        cipher: TicketDecryptCipherReady<'a>,
+        /// The configured ticket HMAC context.
+        hmac: TicketHmacReady<'a>,
+    },
+
+    /// Accept the presented ticket and issue a replacement.
+    Renew {
+        /// The configured ticket decryption context.
+        cipher: TicketDecryptCipherReady<'a>,
+        /// The configured ticket HMAC context.
+        hmac: TicketHmacReady<'a>,
+    },
+}
+
 impl SslContextBuilder {
     /// Configures a custom session ticket key callback for session resumption.
     ///
@@ -73,9 +205,12 @@ impl SslContextBuilder {
     ///
     /// CipherCtx and HmacCtx are guaranteed to be initialized.
     ///
+    /// This method is retained for compatibility. New code should use
+    /// [`SslContextBuilder::set_ticket_key_handler`] instead.
+    ///
     /// # Panics
     ///
-    /// This method panics if this `Ssl` is associated with a RPK context.
+    /// This method panics if this context does not support X.509 certificates.
     ///
     /// # Safety
     ///
@@ -105,6 +240,71 @@ impl SslContextBuilder {
             ffi::SSL_CTX_set_tlsext_ticket_key_cb(self.as_ptr(), Some(raw_ticket_key::<F>))
         };
     }
+
+    /// Configures a session ticket key handler for session resumption.
+    ///
+    /// The handler must bind a key name when configuring the encryption context. It must configure
+    /// the supplied cipher and HMAC contexts before issuing, accepting, or renewing a ticket. The
+    /// proof required by those outcomes is only produced after both contexts have been configured
+    /// successfully. Returning an error adds it to the BoringSSL error queue and aborts the
+    /// handshake.
+    ///
+    /// Session ticket keys must be regularly rotated for forward secrecy. A fresh IV is generated
+    /// automatically when the ticket encryption context is configured.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if this context does not support X.509 certificates.
+    #[corresponds(SSL_CTX_set_tlsext_ticket_key_cb)]
+    pub fn set_ticket_key_handler<F>(&mut self, handler: F) -> Result<(), ErrorStack>
+    where
+        F: for<'a> Fn(
+                &SslRef,
+                TicketHmacCtx<'a>,
+                TicketKeyOperation<'a>,
+            ) -> Result<TicketKeyOutcome<'a>, ErrorStack>
+            + 'static
+            + Sync
+            + Send,
+    {
+        self.ctx.try_check_x509()?;
+
+        unsafe {
+            self.set_ticket_key_callback(move |ssl, key_name, iv, cipher, hmac, encrypt| {
+                let operation = if encrypt {
+                    TicketKeyOperation::Encrypt {
+                        cipher: TicketEncryptCipherCtx { ctx: cipher, iv },
+                    }
+                } else {
+                    TicketKeyOperation::Decrypt {
+                        key_name: &*key_name,
+                        cipher: TicketDecryptCipherCtx {
+                            ctx: cipher,
+                            iv: &*iv,
+                        },
+                    }
+                };
+
+                match handler(ssl, TicketHmacCtx::new(hmac), operation) {
+                    Err(error) => {
+                        error.put();
+                        TicketKeyCallbackResult::Error
+                    }
+                    Ok(TicketKeyOutcome::Decline) => TicketKeyCallbackResult::Noop,
+                    Ok(TicketKeyOutcome::Issue { cipher, .. }) => {
+                        *key_name = cipher.key_name();
+                        TicketKeyCallbackResult::Success
+                    }
+                    Ok(TicketKeyOutcome::Accept { .. }) => TicketKeyCallbackResult::Success,
+                    Ok(TicketKeyOutcome::Renew { .. }) => {
+                        TicketKeyCallbackResult::DecryptSuccessRenew
+                    }
+                }
+            });
+        }
+
+        Ok(())
+    }
 }
 
 unsafe fn to_uninit<'a, T: 'a>(ptr: *mut T) -> &'a mut MaybeUninit<T> {
@@ -133,7 +333,7 @@ where
         + Sync
         + Send,
 {
-    // SAFETY: boring provides valid inputs.
+    // SAFETY: BoringSSL provides a valid SSL pointer for the duration of the callback.
     let ssl = unsafe { SslRef::from_ptr_mut(ssl) };
 
     let session_ctx = ssl.session_ctx();
@@ -141,19 +341,18 @@ where
         .ex_data::<F>(SslContext::cached_ex_index::<F>())
         .expect("expected session resumption callback");
 
-    // SAFETY: the callback guarantees that key_name is 16 bytes
+    // SAFETY: BoringSSL provides a 16-byte key name buffer.
     let key_name = unsafe { to_uninit(key_name.cast::<TicketKeyName>()) };
 
-    // SAFETY: the callback provides 16 bytes iv
+    // SAFETY: BoringSSL provides EVP_MAX_IV_LENGTH bytes for the IV.
     //
     // https://github.com/google/boringssl/blob/main/ssl/ssl_session.cc#L331
     let iv = unsafe { to_uninit(iv.cast::<TicketKeyIv>()) };
 
-    // When encrypting a new ticket, encrypt will be one.
     let encrypt = encrypt == 1;
 
-    // Zero-initialize the key_name and iv, since the application is expected to populate these
-    // fields in the encrypt mode.
+    // The application must populate these fields when encrypting a new ticket. Initialize them
+    // before exposing them through mutable references.
     if encrypt {
         *key_name = MaybeUninit::zeroed();
         *iv = MaybeUninit::zeroed();
@@ -161,7 +360,7 @@ where
     let key_name = unsafe { key_name.assume_init_mut() };
     let iv = unsafe { iv.assume_init_mut() };
 
-    // The EVP_CIPHER_CTX and HMAC_CTX are owned by boringSSL.
+    // SAFETY: BoringSSL owns and initializes both contexts before invoking the callback.
     let evp_ctx = unsafe { CipherCtxRef::from_ptr_mut(evp_ctx) };
     let hmac_ctx = unsafe { HmacCtxRef::from_ptr_mut(hmac_ctx) };
 
