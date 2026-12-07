@@ -1,6 +1,6 @@
 use super::server::Server;
+use crate::hmac::HmacCtxRef;
 use crate::ssl::test::MessageDigest;
-use crate::ssl::HmacCtxRef;
 use crate::ssl::Ssl;
 use crate::ssl::SslContext;
 use crate::ssl::SslFiletype;

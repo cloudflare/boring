@@ -81,7 +81,6 @@ use crate::dh::DhRef;
 use crate::ec::EcKeyRef;
 use crate::error::ErrorStack;
 use crate::ex_data::Index;
-use crate::hmac::HmacCtxRef;
 use crate::nid::Nid;
 #[cfg(feature = "rpk")]
 use crate::pkey::Public;
@@ -91,7 +90,6 @@ use crate::ssl::bio::BioMethod;
 use crate::ssl::callbacks::*;
 use crate::ssl::error::InnerError;
 use crate::stack::{Stack, StackRef, Stackable};
-use crate::symm::CipherCtxRef;
 use crate::try_int;
 #[cfg(feature = "credential")]
 use crate::util::ForeignTypeRefExt;
@@ -119,6 +117,7 @@ pub use self::ech::{SslEchKeys, SslEchKeysRef};
 pub use self::error::{Error, ErrorCode, HandshakeError};
 pub use self::mock_clock::SslMockClockError;
 pub use self::scts::{BorrowedSctList, OwnedSctList, SctList, SctListError, SctListIter};
+pub use self::ticket_key::{TicketKeyCallbackResult, TicketKeyIv, TicketKeyName};
 pub use self::trust_anchors::{
     BorrowedTrustAnchorIdList, OwnedTrustAnchorIdList, TrustAnchorIdList, TrustAnchorIdListError,
     TrustAnchorIdListIter,
@@ -138,6 +137,7 @@ mod mut_only;
 mod scts;
 #[cfg(test)]
 pub(crate) mod test;
+mod ticket_key;
 mod trust_anchors;
 
 bitflags! {
@@ -1234,59 +1234,6 @@ pub enum SslInfoCallbackValue {
     Alert(SslInfoCallbackAlert),
 }
 
-/// A session ticket key name.
-pub type TicketKeyName = [u8; ffi::SSL_TICKET_KEY_NAME_LEN as usize];
-
-/// A session ticket initialization vector.
-pub type TicketKeyIv = [u8; ffi::EVP_MAX_IV_LENGTH as usize];
-
-/// Ticket key callback status.
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
-pub enum TicketKeyCallbackResult {
-    /// Abort the handshake.
-    Error,
-
-    /// Continue with a full handshake.
-    ///
-    /// When in decryption mode, this indicates that the peer supplied session ticket was not
-    /// recognized. When in encryption mode, this instructs boring to not send a session ticket.
-    ///
-    /// # Note
-    ///
-    /// This is a decryption specific status code when using the submoduled BoringSSL.
-    Noop,
-
-    /// Resumption callback was successful.
-    ///
-    /// When in decryption mode, attempt an abbreviated handshake via session resumption. When in
-    /// encryption mode, provide a new ticket to the client.
-    Success,
-
-    /// Resumption callback was successful. Attempt an abbreviated handshake, and additionally
-    /// provide new session tickets to the peer.
-    ///
-    /// Session resumption short-circuits some security checks of a full-handshake, in exchange for
-    /// potential performance gains. For this reason, a session ticket should only be valid for a
-    /// limited time. Providing the peer with renewed session tickets allows them to continue
-    /// session resumption with the new tickets.
-    ///
-    /// # Note
-    ///
-    /// This is a decryption specific status code.
-    DecryptSuccessRenew,
-}
-
-impl From<TicketKeyCallbackResult> for c_int {
-    fn from(value: TicketKeyCallbackResult) -> Self {
-        match value {
-            TicketKeyCallbackResult::Error => -1,
-            TicketKeyCallbackResult::Noop => 0,
-            TicketKeyCallbackResult::Success => 1,
-            TicketKeyCallbackResult::DecryptSuccessRenew => 2,
-        }
-    }
-}
-
 #[derive(Hash, Copy, Clone, PartialOrd, Ord, Eq, PartialEq, Debug)]
 pub struct SslInfoCallbackAlert(c_int);
 
@@ -1515,51 +1462,6 @@ impl SslContextBuilder {
             ffi::SSL_CTX_set_tlsext_servername_arg(self.as_ptr(), self.as_ptr().cast());
             ffi::SSL_CTX_set_tlsext_servername_callback(self.as_ptr(), Some(raw_sni::<F>));
         }
-    }
-
-    /// Configures a custom session ticket key callback for session resumption.
-    ///
-    /// Session Resumption uses the security context (aka. session tickets) of a previous
-    /// connection to establish a new connection via an abbreviated handshake. Skipping portions of
-    /// a handshake can potentially yield performance gains.
-    ///
-    /// An attacker that compromises a server's session ticket key can impersonate the server and,
-    /// prior to TLS 1.3, retroactively decrypt all application traffic from sessions using that
-    /// ticket key. Thus ticket keys must be regularly rotated for forward secrecy.
-    ///
-    /// CipherCtx and HmacCtx are guaranteed to be initialized.
-    ///
-    /// # Panics
-    ///
-    /// This method panics if this `Ssl` is associated with a RPK context.
-    ///
-    /// # Safety
-    ///
-    /// The application is responsible for correctly setting the key_name, iv, encryption context
-    /// and hmac context. See the [`SSL_CTX_set_tlsext_ticket_key_cb`] docs for additional info.
-    ///
-    /// [`SSL_CTX_set_tlsext_ticket_key_cb`]: https://commondatastorage.googleapis.com/chromium-boringssl-docs/ssl.h.html#SSL_CTX_set_tlsext_ticket_key_cb
-    #[corresponds(SSL_CTX_set_tlsext_ticket_key_cb)]
-    pub unsafe fn set_ticket_key_callback<F>(&mut self, callback: F)
-    where
-        F: Fn(
-                &SslRef,
-                &mut TicketKeyName,
-                &mut TicketKeyIv,
-                &mut CipherCtxRef,
-                &mut HmacCtxRef,
-                bool,
-            ) -> TicketKeyCallbackResult
-            + 'static
-            + Sync
-            + Send,
-    {
-        self.ctx.check_x509();
-
-        unsafe {
-            self.replace_ex_data(SslContext::cached_ex_index::<F>(), callback);
-            ffi::SSL_CTX_set_tlsext_ticket_key_cb(self.as_ptr(), Some(raw_ticket_key::<F>))
-        };
     }
 
     /// Sets the certificate verification depth.
