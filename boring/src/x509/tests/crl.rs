@@ -23,7 +23,7 @@ fn root_ca() -> (X509, PKey<Private>) {
     )
 }
 
-fn crl_time(offset: libc::time_t) -> Asn1Time {
+fn crl_time(offset: ffi::time_t) -> Asn1Time {
     Asn1Time::from_unix(super::fixture_verify_time() + offset).unwrap()
 }
 
@@ -38,7 +38,7 @@ fn build_crl(
 fn build_crl_at(
     issuer: &X509NameRef,
     signer: &PKeyRef<Private>,
-    last_update: libc::time_t,
+    last_update: ffi::time_t,
     revoked: Option<X509Revoked>,
 ) -> X509Crl {
     let mut builder = X509CrlBuilder::new().unwrap();

@@ -1,6 +1,6 @@
 use crate::ffi;
+use ffi::time_t;
 use foreign_types::{ForeignType, ForeignTypeRef};
-use libc::time_t;
 use openssl_macros::corresponds;
 use std::net::IpAddr;
 use std::os::raw::{c_int, c_uint, c_ulong};

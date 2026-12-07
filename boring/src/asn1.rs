@@ -25,8 +25,8 @@
 //! let tomorrow = Asn1Time::days_from_now(1);
 //! ```
 use crate::ffi;
+use ffi::time_t;
 use foreign_types::{ForeignType, ForeignTypeRef};
-use libc::time_t;
 use std::cmp::Ordering;
 use std::ffi::CString;
 use std::fmt;
