@@ -234,7 +234,7 @@ fn get_boringssl_cmake_config(config: &Config) -> cmake::Config {
     let src_path = get_boringssl_source_path(config);
     let mut boringssl_cmake = cmake::Config::new(src_path);
 
-    if config.env.cmake_toolchain_file.is_some() {
+    if config.env.cmake_toolchain_file_is_set {
         return boringssl_cmake;
     }
 
