@@ -9,6 +9,13 @@ and [Raw Public Key](https://docs.rs/boring/latest/boring/ssl/struct.SslRef.html
 
 To use BoringSSL from Rust, prefer the [higher-level safe API](https://docs.rs/boring).
 
+## Custom sysroots
+
+Set `BORING_BSSL_SYSROOT` (`BORING_BSSL_FIPS_SYSROOT` for FIPS builds) to use a
+custom sysroot. The sysroot is passed to bindgen and, unless
+`CMAKE_TOOLCHAIN_FILE` is set, to CMake for native and cross-compilation builds.
+Custom CMake toolchain files are responsible for configuring their own sysroot.
+
 ## Contribution
 
 Unless you explicitly state otherwise, any contribution intentionally
