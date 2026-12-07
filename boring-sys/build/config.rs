@@ -12,6 +12,7 @@ pub(crate) struct Config {
     pub(crate) target_os: String,
     pub(crate) unix: bool,
     pub(crate) target_env: String,
+    pub(crate) target_abi: String,
     pub(crate) target_features: Vec<String>,
     pub(crate) features: Features,
     pub(crate) env: Env,
@@ -62,6 +63,7 @@ impl Config {
         let target_arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap();
         let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap();
         let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap();
+        let target_abi = env::var("CARGO_CFG_TARGET_ABI").unwrap_or_default();
         let unix = env::var("CARGO_CFG_UNIX").is_ok();
 
         let target_features = env::var("CARGO_CFG_TARGET_FEATURE")
@@ -94,6 +96,7 @@ impl Config {
             target_os,
             unix,
             target_env,
+            target_abi,
             target_features,
             features,
             env,
