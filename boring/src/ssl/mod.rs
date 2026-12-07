@@ -1501,9 +1501,11 @@ impl SslContextBuilder {
         unsafe {
             cvt(ffi::SSL_CTX_set0_verify_cert_store(
                 self.as_ptr(),
-                cert_store.into_ptr(),
-            ))
+                cert_store.as_ptr(),
+            ))?;
         }
+        mem::forget(cert_store); // into_ptr() would leak on error
+        Ok(())
     }
 
     /// Replaces the context's certificate store, and keeps it immutable.
@@ -3923,9 +3925,11 @@ impl SslRef {
         unsafe {
             cvt(ffi::SSL_set0_verify_cert_store(
                 self.as_ptr(),
-                cert_store.into_ptr(),
-            ))
+                cert_store.as_ptr(),
+            ))?;
         }
+        mem::forget(cert_store); // into_ptr() would leak on error
+        Ok(())
     }
 
     /// Like [`SslContextBuilder::set_custom_verify_callback`].
