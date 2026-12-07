@@ -1,3 +1,67 @@
+5.7.0
+Notable behavior changes:
+- `X509StoreRef::objects` is deprecated and now unsafe because store mutations may invalidate the returned references.
+- `SslContextBuilder::{set_default_verify_paths, set_ca_file, load_verify_locations}` now return an error when a shared certificate store cannot be mutated.
+- `BORING_BSSL_SYSROOT` now configures CMake as well as bindgen for native builds.
+- Supported Windows cross-builds now use BoringSSL's assembly implementations.
+
+- 2026-12-07 Normalize 32-bit Windows CMake processor
+- 2026-12-07 Split mock clock and session timeout tests
+- 2026-12-07 Run Windows GNU tests in CI
+- 2026-12-07 Enable assembly for supported Windows cross-builds
+- 2026-12-07 Disable unused BoringSSL test targets
+- 2026-12-07 Read features from Cargo's build-script environment
+- 2026-12-07 Centralize built-in CMake toolchain selection
+- 2026-12-07 Preserve Android toolchain paths as PathBuf
+- 2026-12-07 Simplify MSVC runtime selection
+- 2026-12-07 Unify Apple platform CMake configuration
+- 2026-12-07 Derive Apple CMake settings from target configuration
+- 2026-12-07 Remove obsolete Apple compiler flags
+- 2026-12-07 Name ignored external toolchain variables
+- 2026-12-07 Apply configured sysroots to native CMake builds
+- 2026-12-07 Track custom CMake toolchain presence
+- 2026-11-28 Don't depend on git for patching files
+- 2026-12-07 Add safe session ticket key handler
+- 2026-12-07 Move ticket key callback into dedicated module
+- 2026-12-07 Add constructors for cipher and HMAC contexts
+- 2026-12-04 Add CBB wrappers and format trust anchor IDs
+- 2026-12-05 Expose AES-GCM-SIV AEAD algorithms
+- 2026-12-04 Expose all BoringSSL compliance policies
+- 2026-12-04 Add typed TLS 1.3 cipher list APIs
+- 2026-12-04 Improve SslCipherId debug output
+- 2026-12-07 Make X509StoreRef::objects unsafe
+- 2026-12-07 Guard fallible certificate store mutation
+- 2026-12-07 Return errors from fallible X.509 APIs
+- 2026-12-07 Add ASN.1 string type access
+- 2026-12-07 Add safe TLS message callback wrapper
+- 2026-12-07 Add aliases for fixed-size public API arrays
+- 2026-12-04 Fix mock clock portability
+- 2026-12-04 Make TLS session timeout test deterministic
+- 2026-10-23 Add X.509 path length rollover regression test
+- 2026-12-04 Add X.509 certificate revocation list support
+- 2026-12-03 Add typed signed certificate timestamp list APIs
+- 2026-12-04 Add trust anchor identifier APIs
+- 2026-12-04 Add typed ALPN protocol list APIs
+- 2026-12-04 Use bounded EVP cipher output APIs
+- 2026-12-03 Expose TLS signing algorithm preferences
+- 2026-12-03 Add TLS session resumption APIs
+- 2026-12-03 Expose X.509 public key bit strings
+- 2026-12-03 Add typed SSL cipher identifiers
+- 2026-12-03 Add SslContextBuilder::verify_param_mut
+- 2026-11-23 Ssl::new v4 compat
+- 2026-12-03 Use BIO_mem_contents for memory BIO buffers
+- 2026-11-24 Annotate private key method table lifetime
+- 2026-11-30 Make ex-data indices auto-trait neutral
+- 2026-11-30 Fix callback lookup after SSL context swaps
+- 2026-11-30 Harden FFI slice construction
+- 2026-12-02 Preserve session contexts for raw SSL objects
+- 2026-12-02 Expose signature key types and modern key IDs
+- 2026-12-02 Fix memory leak on error path
+- 2026-12-01 Make test certificate generation reproducible
+- 2026-12-01 Document v4 release artifacts
+- 2026-12-01 Address v4 release review feedback
+- 2026-12-01 Support releases from v4.x
+
 5.6.1
 - 2026-11-27 Fix async TLS write shutdown across polls
 - 2026-11-26 Renew tokio-boring test certificate
