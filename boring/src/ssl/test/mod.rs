@@ -510,6 +510,22 @@ fn shared_store_must_not_be_mutated() {
 }
 
 #[test]
+fn shared_store_loading_returns_errors() {
+    let mut ctx = SslContext::builder(SslMethod::tls()).unwrap();
+    let shared = X509StoreBuilder::new().unwrap().build();
+    ctx.set_cert_store_ref(&shared);
+
+    for error in [
+        ctx.set_default_verify_paths().unwrap_err(),
+        ctx.set_ca_file(Path::new("unused")).unwrap_err(),
+        ctx.load_verify_locations(Some(Path::new("unused")), None)
+            .unwrap_err(),
+    ] {
+        assert!(error.to_string().contains("X509Store can't be mutated"));
+    }
+}
+
+#[test]
 fn x509_operations_return_errors_without_x509() {
     let method = unsafe { SslMethod::tls_with_buffer() };
     let mut ctx = SslContext::builder(method).unwrap();
