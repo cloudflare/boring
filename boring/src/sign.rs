@@ -36,10 +36,10 @@
 //! ```
 use crate::ffi;
 use foreign_types::ForeignTypeRef;
-use libc::c_int;
 use openssl_macros::corresponds;
 use std::io::{self, Write};
 use std::marker::PhantomData;
+use std::os::raw::c_int;
 use std::ptr;
 
 use crate::error::ErrorStack;

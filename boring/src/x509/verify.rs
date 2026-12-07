@@ -1,8 +1,9 @@
 use crate::ffi;
 use foreign_types::{ForeignType, ForeignTypeRef};
-use libc::{c_int, c_uint, c_ulong, time_t};
+use libc::time_t;
 use openssl_macros::corresponds;
 use std::net::IpAddr;
+use std::os::raw::{c_int, c_uint, c_ulong};
 
 use crate::error::ErrorStack;
 use crate::{cvt, cvt_p};

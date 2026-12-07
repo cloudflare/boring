@@ -44,8 +44,8 @@
 //! }
 //! ```
 use crate::ffi;
-use libc::c_void;
 use std::mem::MaybeUninit;
+use std::os::raw::c_void;
 
 /// Computes the SHA1 hash of some data.
 ///

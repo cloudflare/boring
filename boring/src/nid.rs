@@ -1,7 +1,7 @@
 //! A collection of numerical identifiers for OpenSSL objects.
 use crate::ffi;
-use libc::c_int;
 use openssl_macros::corresponds;
+use std::os::raw::c_int;
 
 use std::ffi::CStr;
 use std::str;

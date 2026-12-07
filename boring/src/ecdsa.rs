@@ -2,9 +2,9 @@
 
 use crate::ffi;
 use foreign_types::{ForeignType, ForeignTypeRef};
-use libc::c_int;
 use openssl_macros::corresponds;
 use std::mem;
+use std::os::raw::c_int;
 use std::ptr;
 
 use crate::bn::{BigNum, BigNumRef};

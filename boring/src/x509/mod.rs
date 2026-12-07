@@ -8,7 +8,6 @@
 //! the secure protocol for browsing the web.
 
 use foreign_types::{ForeignType, ForeignTypeRef};
-use libc::{c_int, c_long, c_void};
 use openssl_macros::corresponds;
 use std::convert::TryInto;
 use std::error::Error;
@@ -17,6 +16,7 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::mem;
 use std::net::IpAddr;
+use std::os::raw::{c_int, c_long, c_void};
 use std::path::Path;
 use std::ptr;
 use std::str;

@@ -38,9 +38,9 @@
 //! ```
 //!
 use crate::ffi;
-use libc::c_int;
 use openssl_macros::corresponds;
 use std::mem::MaybeUninit;
+use std::os::raw::c_int;
 use std::ptr;
 
 /// Provides Error handling for parsing keys.

@@ -1,12 +1,12 @@
 use crate::ffi;
 use crate::x509::X509VerifyError;
-use libc::c_int;
 use openssl_macros::corresponds;
 use std::error;
 use std::error::Error as StdError;
 use std::ffi::CStr;
 use std::fmt;
 use std::io;
+use std::os::raw::c_int;
 
 use crate::error::ErrorStack;
 use crate::ssl::MidHandshakeSslStream;

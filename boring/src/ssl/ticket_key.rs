@@ -5,10 +5,10 @@ use crate::hash::MessageDigest;
 use crate::hmac::HmacCtxRef;
 use crate::symm::{Cipher, CipherCtxRef};
 use foreign_types::ForeignTypeRef;
-use libc::c_int;
 use openssl_macros::corresponds;
 use std::marker::PhantomData;
 use std::mem::MaybeUninit;
+use std::os::raw::c_int;
 
 /// A session ticket key name.
 pub type TicketKeyName = [u8; ffi::SSL_TICKET_KEY_NAME_LEN as usize];
