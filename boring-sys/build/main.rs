@@ -43,94 +43,39 @@ fn cmake_params_android(config: &Config) -> &'static [(&'static str, &'static st
     &[]
 }
 
-const CMAKE_PARAMS_APPLE: &[(&str, &[(&str, &str)])] = &[
-    // iOS
-    (
-        "aarch64-apple-ios",
-        &[
-            ("CMAKE_OSX_ARCHITECTURES", "arm64"),
-            ("CMAKE_OSX_SYSROOT", "iphoneos"),
-            ("CMAKE_MACOSX_BUNDLE", "OFF"),
-        ],
-    ),
-    (
-        "aarch64-apple-ios-sim",
-        &[
-            ("CMAKE_OSX_ARCHITECTURES", "arm64"),
-            ("CMAKE_OSX_SYSROOT", "iphonesimulator"),
-            ("CMAKE_MACOSX_BUNDLE", "OFF"),
-        ],
-    ),
-    (
-        "x86_64-apple-ios",
-        &[
-            ("CMAKE_OSX_ARCHITECTURES", "x86_64"),
-            ("CMAKE_OSX_SYSROOT", "iphonesimulator"),
-            ("CMAKE_MACOSX_BUNDLE", "OFF"),
-        ],
-    ),
-    // tvOS
-    (
-        "aarch64-apple-tvos",
-        &[
-            ("CMAKE_OSX_ARCHITECTURES", "arm64"),
-            ("CMAKE_OSX_SYSROOT", "appletvos"),
-            ("CMAKE_MACOSX_BUNDLE", "OFF"),
-        ],
-    ),
-    (
-        "aarch64-apple-tvos-sim",
-        &[
-            ("CMAKE_OSX_ARCHITECTURES", "arm64"),
-            ("CMAKE_OSX_SYSROOT", "appletvsimulator"),
-            ("CMAKE_MACOSX_BUNDLE", "OFF"),
-        ],
-    ),
-    (
-        "x86_64-apple-tvos",
-        &[
-            ("CMAKE_OSX_ARCHITECTURES", "x86_64"),
-            ("CMAKE_OSX_SYSROOT", "appletvsimulator"),
-            ("CMAKE_MACOSX_BUNDLE", "OFF"),
-        ],
-    ),
-    // macOS
-    (
-        "aarch64-apple-darwin",
-        &[
-            ("CMAKE_OSX_ARCHITECTURES", "arm64"),
-            ("CMAKE_OSX_SYSROOT", "macosx"),
-        ],
-    ),
-    (
-        "x86_64-apple-darwin",
-        &[
-            ("CMAKE_OSX_ARCHITECTURES", "x86_64"),
-            ("CMAKE_OSX_SYSROOT", "macosx"),
-        ],
-    ),
-];
-
-fn cmake_params_apple(config: &Config) -> &'static [(&'static str, &'static str)] {
-    for (next_target, params) in CMAKE_PARAMS_APPLE {
-        if *next_target == config.target {
-            return params;
-        }
+fn cmake_params_apple(config: &Config) -> Vec<(&'static str, &'static str)> {
+    let mut params = vec![
+        ("CMAKE_OSX_ARCHITECTURES", get_apple_arch(config)),
+        ("CMAKE_OSX_SYSROOT", get_apple_sdk_name(config)),
+    ];
+    if config.target_os != "macos" {
+        params.push(("CMAKE_MACOSX_BUNDLE", "OFF"));
     }
-    &[]
+    params
+}
+
+fn get_apple_arch(config: &Config) -> &'static str {
+    match &*config.target_arch {
+        "aarch64" => "arm64",
+        "x86_64" => "x86_64",
+        _ => panic!("unsupported Apple target architecture: {}", config.target),
+    }
 }
 
 fn get_apple_sdk_name(config: &Config) -> &'static str {
-    for (name, value) in cmake_params_apple(config) {
-        if *name == "CMAKE_OSX_SYSROOT" {
-            return value;
-        }
+    let apple_env = if config.target_env.is_empty() {
+        config.target_abi.as_str()
+    } else {
+        config.target_env.as_str()
+    };
+    match (&*config.target_os, get_apple_arch(config), apple_env) {
+        ("macos", _, "") => "macosx",
+        ("ios", _, "sim") => "iphonesimulator",
+        ("ios", "arm64", "") => "iphoneos",
+        ("tvos", _, "sim") => "appletvsimulator",
+        ("tvos", "arm64", "") => "appletvos",
+        _ => panic!("cannot determine Apple SDK for {}", config.target),
     }
-
-    panic!(
-        "cannot find SDK for {} in CMAKE_PARAMS_APPLE",
-        config.target
-    );
 }
 
 /// Returns an absolute path to the BoringSSL source.
