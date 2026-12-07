@@ -822,6 +822,21 @@ fn generate_bindings(config: &Config) -> Result<PathBuf, Box<dyn std::error::Err
         }
     }
 
+    if config.target_os == "windows" {
+        // BoringSSL only forward-declares `struct timeval` on Windows to avoid including the
+        // macro-heavy Windows headers in its public headers. Include its definition after the
+        // BoringSSL headers, and allowlist only that system type.
+        let header = if config.target_env == "gnu" {
+            // MinGW-w64 uses this shared definition from winsock.h, winsock2.h, and time.h.
+            "#include <_timeval.h>"
+        } else {
+            "#include <winsock2.h>"
+        };
+        builder = builder
+            .header_contents("boring_sys_windows.h", header)
+            .allowlist_type("^timeval$");
+    }
+
     let bindings = builder.generate()?;
     let mut source_code = Vec::new();
     bindings

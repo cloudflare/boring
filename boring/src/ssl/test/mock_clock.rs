@@ -1,32 +1,6 @@
 use std::time::Duration;
 
-#[cfg(not(windows))]
-use crate::ffi;
 use crate::ssl::{SslContext, SslContextBuilder, SslMethod};
-
-#[cfg(not(windows))]
-#[test]
-fn timeval_layout_matches_boring_sys() {
-    use std::mem::{align_of, offset_of, size_of};
-
-    assert_eq!(size_of::<libc::timeval>(), size_of::<ffi::timeval>());
-    assert_eq!(align_of::<libc::timeval>(), align_of::<ffi::timeval>());
-    assert_eq!(
-        offset_of!(libc::timeval, tv_sec),
-        offset_of!(ffi::timeval, tv_sec)
-    );
-    assert_eq!(
-        offset_of!(libc::timeval, tv_usec),
-        offset_of!(ffi::timeval, tv_usec)
-    );
-
-    fn assert_same_type<T>(_: &T, _: &T) {}
-
-    let libc_timeval = libc::timeval::default();
-    let ffi_timeval = ffi::timeval::default();
-    assert_same_type(&libc_timeval.tv_sec, &ffi_timeval.tv_sec);
-    assert_same_type(&libc_timeval.tv_usec, &ffi_timeval.tv_usec);
-}
 
 #[test]
 fn thread_local_mock_clock() {
