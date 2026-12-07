@@ -16,6 +16,32 @@ pub type TicketKeyName = [u8; ffi::SSL_TICKET_KEY_NAME_LEN as usize];
 /// A session ticket initialization vector.
 pub type TicketKeyIv = [u8; ffi::EVP_MAX_IV_LENGTH as usize];
 
+/// A cipher supported by the session ticket key handler.
+///
+/// The handler uses BoringSSL's cipher-and-HMAC session ticket format, which encrypts tickets
+/// separately from authenticating them with an HMAC. AEAD ciphers require the `SSL_TICKET_AEAD_METHOD`
+/// interface instead.
+#[non_exhaustive]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum TicketCipher {
+    /// AES-128-CBC.
+    Aes128Cbc,
+    /// AES-192-CBC.
+    Aes192Cbc,
+    /// AES-256-CBC.
+    Aes256Cbc,
+}
+
+impl TicketCipher {
+    fn cipher(self) -> Cipher {
+        match self {
+            Self::Aes128Cbc => Cipher::aes_128_cbc(),
+            Self::Aes192Cbc => Cipher::aes_192_cbc(),
+            Self::Aes256Cbc => Cipher::aes_256_cbc(),
+        }
+    }
+}
+
 /// Ticket key callback status.
 ///
 /// This type is retained for compatibility. New code should use [`TicketKeyOutcome`] with
@@ -74,11 +100,12 @@ impl<'a> TicketEncryptCipherCtx<'a> {
     pub fn init(
         self,
         key_name: TicketKeyName,
-        cipher: &Cipher,
+        cipher: TicketCipher,
         key: &[u8],
     ) -> Result<TicketEncryptCipherReady<'a>, ErrorStack> {
         crate::rand::rand_bytes(self.iv)?;
-        self.ctx.init_encrypt(cipher, key, self.iv)?;
+        let cipher = cipher.cipher();
+        self.ctx.init_encrypt(&cipher, key, self.iv)?;
         Ok(TicketEncryptCipherReady {
             key_name,
             ctx: PhantomData,
@@ -96,10 +123,11 @@ impl<'a> TicketDecryptCipherCtx<'a> {
     /// Configures the context for ticket decryption.
     pub fn init(
         self,
-        cipher: &Cipher,
+        cipher: TicketCipher,
         key: &[u8],
     ) -> Result<TicketDecryptCipherReady<'a>, ErrorStack> {
-        self.ctx.init_decrypt(cipher, key, self.iv)?;
+        let cipher = cipher.cipher();
+        self.ctx.init_decrypt(&cipher, key, self.iv)?;
         Ok(TicketDecryptCipherReady(PhantomData))
     }
 }
@@ -365,4 +393,20 @@ where
     let hmac_ctx = unsafe { HmacCtxRef::from_ptr_mut(hmac_ctx) };
 
     callback(ssl, key_name, iv, evp_ctx, hmac_ctx, encrypt).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ticket_ciphers_use_aes_cbc() {
+        for (ticket_cipher, cipher) in [
+            (TicketCipher::Aes128Cbc, Cipher::aes_128_cbc()),
+            (TicketCipher::Aes192Cbc, Cipher::aes_192_cbc()),
+            (TicketCipher::Aes256Cbc, Cipher::aes_256_cbc()),
+        ] {
+            assert_eq!(ticket_cipher.cipher(), cipher);
+        }
+    }
 }
