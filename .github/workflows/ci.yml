@@ -108,6 +108,7 @@ jobs:
         - arm64-macos
         - x86_64-macos
         - x86_64-mingw
+        - x86_64-mingw-linux
         - i686-msvc
         - x86_64-msvc
         - x86_64-msvc-static
@@ -214,7 +215,6 @@ jobs:
           target: x86_64-pc-windows-gnu
           rust: stable
           os: windows-latest
-          check_only: true # tests are flaky for unclear reasons
           custom_env:
             CC: gcc
             CXX: g++
@@ -224,6 +224,16 @@ jobs:
             RUSTC_BOOTSTRAP: 1 # for -Z checksum-freshness
           # CI's Windows doesn't have required root certs
           extra_test_args: --workspace --exclude tokio-boring --exclude hyper-boring -Z checksum-freshness
+        - thing: x86_64-mingw-linux
+          target: x86_64-pc-windows-gnu
+          rust: stable
+          os: ubuntu-latest
+          apt_packages: gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
+          check_only: true
+          custom_env:
+            CC_x86_64-pc-windows-gnu: x86_64-w64-mingw32-gcc
+            CXX_x86_64-pc-windows-gnu: x86_64-w64-mingw32-g++
+            CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: x86_64-w64-mingw32-g++
         - thing: i686-mingw
           target: i686-pc-windows-gnu
           rust: stable
