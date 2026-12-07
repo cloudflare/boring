@@ -167,18 +167,18 @@ impl Clone for X509Store {
 }
 
 impl X509StoreRef {
-    /// **Warning: this method is unsound**
-    ///
     /// Get a reference to the cache of certificates in this store.
     ///
     /// # Safety
-    /// References may be invalidated by any access to the shared cache.
+    /// No operation that may modify the store's shared cache may occur for the
+    /// lifetime of the returned reference. Such operations may use shared
+    /// references to the store.
     #[deprecated(
-        note = "This method is unsound https://github.com/sfackler/rust-openssl/issues/2096"
+        note = "Direct access to the shared cache is unsafe: https://github.com/sfackler/rust-openssl/issues/2096"
     )]
     #[corresponds(X509_STORE_get0_objects)]
     #[must_use]
-    pub fn objects(&self) -> &StackRef<X509Object> {
+    pub unsafe fn objects(&self) -> &StackRef<X509Object> {
         unsafe { StackRef::from_ptr(ffi::X509_STORE_get0_objects(self.as_ptr())) }
     }
 
@@ -187,7 +187,7 @@ impl X509StoreRef {
     #[allow(deprecated)]
     #[must_use]
     pub fn objects_len(&self) -> usize {
-        self.objects().len()
+        unsafe { self.objects().len() }
     }
 }
 
