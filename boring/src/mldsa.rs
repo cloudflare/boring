@@ -17,7 +17,7 @@
 use std::fmt;
 use std::mem::MaybeUninit;
 
-use crate::cbb::VecCbb;
+use crate::cbb::FixedCbb;
 use crate::cvt;
 use crate::error::ErrorStack;
 use crate::ffi;
@@ -379,29 +379,36 @@ impl MlDsaPublicKey {
             ffi::init();
             let public_key_bytes = self.algorithm.public_key_bytes();
             let mut bytes = Vec::with_capacity(public_key_bytes);
-            let mut cbb = VecCbb::new(&mut bytes, public_key_bytes);
-            match &self.inner {
-                PublicKeyInner::MlDsa44(key) => {
-                    cvt(ffi::MLDSA44_marshal_public_key(
-                        cbb.as_mut_ptr(),
-                        key.as_ref(),
-                    ))?;
+            let written = {
+                let mut builder =
+                    FixedCbb::new(&mut bytes.spare_capacity_mut()[..public_key_bytes]);
+                let mut cbb = builder.cbb();
+                match &self.inner {
+                    PublicKeyInner::MlDsa44(key) => {
+                        cvt(ffi::MLDSA44_marshal_public_key(
+                            cbb.as_mut_ptr(),
+                            key.as_ref(),
+                        ))?;
+                    }
+                    PublicKeyInner::MlDsa65(key) => {
+                        cvt(ffi::MLDSA65_marshal_public_key(
+                            cbb.as_mut_ptr(),
+                            key.as_ref(),
+                        ))?;
+                    }
+                    PublicKeyInner::MlDsa87(key) => {
+                        cvt(ffi::MLDSA87_marshal_public_key(
+                            cbb.as_mut_ptr(),
+                            key.as_ref(),
+                        ))?;
+                    }
                 }
-                PublicKeyInner::MlDsa65(key) => {
-                    cvt(ffi::MLDSA65_marshal_public_key(
-                        cbb.as_mut_ptr(),
-                        key.as_ref(),
-                    ))?;
-                }
-                PublicKeyInner::MlDsa87(key) => {
-                    cvt(ffi::MLDSA87_marshal_public_key(
-                        cbb.as_mut_ptr(),
-                        key.as_ref(),
-                    ))?;
-                }
-            }
-            let written = cbb.finish();
+                cbb.len()
+            };
             debug_assert_eq!(written, public_key_bytes);
+            // SAFETY: successful marshalling initialized `written` bytes in
+            // the fixed CBB backed by the vector's spare capacity.
+            bytes.set_len(written);
             Ok(bytes)
         }
     }

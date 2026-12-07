@@ -7,7 +7,7 @@ use super::{
     SslInfoCallbackValue, SslMessage, SslRef, SslSession, SslSessionRef, SslSignatureAlgorithm,
     SslVerifyError,
 };
-use crate::cbb::CbbRef;
+use crate::cbb::{CbbRef, CbbWriter};
 use crate::error::ErrorStack;
 use crate::ffi;
 use crate::x509::{X509StoreContext, X509StoreContextRef};
@@ -645,8 +645,11 @@ where
     // SAFETY: BoringSSL passes a span backed by the certificate message.
     let input_slice = unsafe { slice::from_raw_parts(input, input_len) };
     // SAFETY: BoringSSL provides a unique CBB for the duration of the callback.
-    let writer = unsafe { CbbRef::from_ptr_mut(out) };
-    if compressor.compress(input_slice, writer).is_err() {
+    let cbb = unsafe { CbbRef::from_ptr(out) };
+    let mut writer = CbbWriter::new(cbb);
+    let result = compressor.compress(input_slice, &mut writer);
+    let writer_result = writer.into_result();
+    if result.is_err() || writer_result.is_err() {
         return 0;
     }
 

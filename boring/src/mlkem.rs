@@ -19,7 +19,7 @@ use std::fmt;
 use std::mem::MaybeUninit;
 
 #[cfg(test)]
-use crate::cbb::Cbb;
+use crate::cbb::FixedCbb;
 use crate::cvt;
 use crate::error::ErrorStack;
 use crate::ffi;
@@ -267,12 +267,17 @@ impl MlKem768PrivateKey {
             let mut parsed: MaybeUninit<ffi::MLKEM768_public_key> = MaybeUninit::uninit();
             ffi::MLKEM768_public_from_private(parsed.as_mut_ptr(), &self.expanded);
 
-            let mut bytes = [0u8; MlKem768PublicKey::PUBLIC_KEY_BYTES];
-            let mut cbb = Cbb::new(&mut bytes);
-            cvt(ffi::MLKEM768_marshal_public_key(
-                cbb.as_mut_ptr(),
-                parsed.as_ptr(),
-            ))?;
+            let mut bytes = [MaybeUninit::uninit(); MlKem768PublicKey::PUBLIC_KEY_BYTES];
+            {
+                let mut builder = FixedCbb::new(&mut bytes);
+                let mut cbb = builder.cbb();
+                cvt(ffi::MLKEM768_marshal_public_key(
+                    cbb.as_mut_ptr(),
+                    parsed.as_ptr(),
+                ))?;
+            }
+            // SAFETY: successful marshalling initializes the fixed-size public key.
+            let bytes = bytes.map(|byte| byte.assume_init());
 
             Ok(MlKem768PublicKey {
                 bytes,
@@ -467,12 +472,17 @@ impl MlKem1024PrivateKey {
             let mut parsed: MaybeUninit<ffi::MLKEM1024_public_key> = MaybeUninit::uninit();
             ffi::MLKEM1024_public_from_private(parsed.as_mut_ptr(), &self.expanded);
 
-            let mut bytes = [0u8; MlKem1024PublicKey::PUBLIC_KEY_BYTES];
-            let mut cbb = Cbb::new(&mut bytes);
-            cvt(ffi::MLKEM1024_marshal_public_key(
-                cbb.as_mut_ptr(),
-                parsed.as_ptr(),
-            ))?;
+            let mut bytes = [MaybeUninit::uninit(); MlKem1024PublicKey::PUBLIC_KEY_BYTES];
+            {
+                let mut builder = FixedCbb::new(&mut bytes);
+                let mut cbb = builder.cbb();
+                cvt(ffi::MLKEM1024_marshal_public_key(
+                    cbb.as_mut_ptr(),
+                    parsed.as_ptr(),
+                ))?;
+            }
+            // SAFETY: successful marshalling initializes the fixed-size public key.
+            let bytes = bytes.map(|byte| byte.assume_init());
 
             Ok(MlKem1024PublicKey {
                 bytes,
