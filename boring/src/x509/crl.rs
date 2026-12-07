@@ -386,14 +386,13 @@ impl X509CrlBuilder {
         T: HasPrivate,
     {
         unsafe {
-            let sorted = ffi::X509_CRL_sort(self.0.as_ptr());
-            debug_assert_eq!(sorted, 1);
             cvt(ffi::X509_CRL_sign(
                 self.0.as_ptr(),
                 key.as_ptr(),
                 hash.as_ptr(),
             ))?;
-            Ok(self.0)
+            let crl = cvt_p(ffi::X509_CRL_dup(self.0.as_ptr()))?;
+            Ok(X509Crl::from_ptr(crl))
         }
     }
 

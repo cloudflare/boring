@@ -32,10 +32,19 @@ fn build_crl(
     signer: &PKeyRef<Private>,
     revoked: Option<X509Revoked>,
 ) -> X509Crl {
+    build_crl_at(issuer, signer, -86_400, revoked)
+}
+
+fn build_crl_at(
+    issuer: &X509NameRef,
+    signer: &PKeyRef<Private>,
+    last_update: libc::time_t,
+    revoked: Option<X509Revoked>,
+) -> X509Crl {
     let mut builder = X509CrlBuilder::new().unwrap();
     builder.set_version(1).unwrap();
     builder.set_issuer_name(issuer).unwrap();
-    builder.set_last_update(&crl_time(-86_400)).unwrap();
+    builder.set_last_update(&crl_time(last_update)).unwrap();
     builder.set_next_update(&crl_time(86_400)).unwrap();
     if let Some(revoked) = revoked {
         builder.add_revoked(revoked).unwrap();
@@ -145,7 +154,7 @@ fn revoked_builder_and_crl_round_trip() {
 }
 
 #[test]
-fn crl_builder_sorts_revoked_entries_before_signing() {
+fn crl_builder_accepts_unsorted_revoked_entries() {
     let (root, root_key) = root_ca();
     let revocation_date = crl_time(-43_200);
     let mut builder = X509CrlBuilder::new().unwrap();
@@ -174,6 +183,38 @@ fn verifies_certificates_with_store_crls() {
     let revoked = X509Revoked::new(cert.serial_number(), &crl_time(-43_200)).unwrap();
     let crl = build_crl(root.subject_name(), &root_key, Some(revoked));
     let store = crl_checking_store(&root, Some(&crl));
+    let chain = Stack::new().unwrap();
+    let mut context = X509StoreContext::new().unwrap();
+
+    let (valid, result) = context
+        .init(&store, &cert, &chain, |context| {
+            let valid = context.verify_cert()?;
+            Ok((valid, context.verify_result()))
+        })
+        .unwrap();
+    assert!(!valid);
+    assert_eq!(result, Err(X509VerifyError::CERT_REVOKED));
+}
+
+#[test]
+fn store_uses_newest_builder_crl() {
+    let cert = X509::from_pem(super::TEST_CERT).unwrap();
+    let (root, root_key) = root_ca();
+    let older_crl = build_crl_at(root.subject_name(), &root_key, -86_400, None);
+    let revoked = X509Revoked::new(cert.serial_number(), &crl_time(-43_200)).unwrap();
+    let newer_crl = build_crl_at(root.subject_name(), &root_key, -43_200, Some(revoked));
+
+    let mut builder = X509StoreBuilder::new().unwrap();
+    builder.add_cert(&root).unwrap();
+    builder.add_crl(&older_crl).unwrap();
+    builder.add_crl(&newer_crl).unwrap();
+    builder
+        .verify_param_mut()
+        .set_flags(X509VerifyFlags::CRL_CHECK | X509VerifyFlags::CRL_CHECK_ALL);
+    builder
+        .verify_param_mut()
+        .set_time(super::fixture_verify_time());
+    let store = builder.build();
     let chain = Stack::new().unwrap();
     let mut context = X509StoreContext::new().unwrap();
 
