@@ -1738,9 +1738,11 @@ impl SslContextBuilder {
         unsafe {
             cvt(ffi::SSL_CTX_add_extra_chain_cert(
                 self.as_ptr(),
-                cert.into_ptr(),
-            ))
+                cert.as_ptr(),
+            ))?;
         }
+        mem::forget(cert); // cert.into_ptr() would leak on error
+        Ok(())
     }
 
     /// Loads the private key from a file.
