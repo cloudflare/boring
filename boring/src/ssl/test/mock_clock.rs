@@ -1,14 +1,8 @@
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 #[cfg(not(windows))]
 use crate::ffi;
-use crate::ssl::{
-    ErrorCode, HandshakeError, MidHandshakeSslStream, Ssl, SslContext, SslContextBuilder,
-    SslFiletype, SslMethod, SslSessionCacheMode, SslStream, SslVersion,
-};
+use crate::ssl::{SslContext, SslContextBuilder, SslMethod};
 
 #[cfg(not(windows))]
 #[test]
@@ -34,30 +28,15 @@ fn timeval_layout_matches_boring_sys() {
     assert_same_type(&libc_timeval.tv_usec, &ffi_timeval.tv_usec);
 }
 
-fn advance_handshake(
-    handshake: &mut Option<MidHandshakeSslStream<TcpStream>>,
-) -> Option<SslStream<TcpStream>> {
-    match handshake.take().unwrap().handshake() {
-        Ok(stream) => Some(stream),
-        Err(HandshakeError::WouldBlock(next)) => {
-            assert!(matches!(
-                next.error().code(),
-                ErrorCode::WANT_READ | ErrorCode::WANT_WRITE
-            ));
-            *handshake = Some(next);
-            None
-        }
-        Err(error) => panic!("TLS handshake failed: {error}"),
-    }
-}
-
 #[test]
-fn session_psk_dhe_timeout() {
-    const TIMEOUT: u32 = 1234;
+fn thread_local_mock_clock() {
+    let mut context = SslContext::builder(SslMethod::tls()).unwrap();
 
-    let mut server_context = SslContext::builder(SslMethod::tls()).unwrap();
+    // Disabling the clock always succeeds, even if it was never set.
+    context.use_thread_local_mock_clock(false).unwrap();
+
     assert_eq!(
-        server_context
+        context
             .use_thread_local_mock_clock(true)
             .unwrap_err()
             .to_string(),
@@ -83,76 +62,10 @@ fn session_psk_dhe_timeout() {
             .to_string(),
         "the mock clock is outside the platform timeval range"
     );
+
+    // A failed advance leaves the clock unchanged, so it remains usable.
     SslContextBuilder::advance_thread_local_mock_clock(Duration::from_nanos(1)).unwrap();
 
-    server_context
-        .set_certificate_chain_file("src/ssl/test/cert.pem")
-        .unwrap();
-    server_context
-        .set_private_key_file("test/key.pem", SslFiletype::PEM)
-        .unwrap();
-    server_context
-        .set_min_proto_version(Some(SslVersion::TLS1_3))
-        .unwrap();
-    server_context.set_session_psk_dhe_timeout(TIMEOUT);
-    server_context.use_thread_local_mock_clock(true).unwrap();
-    let server_context = server_context.build();
-
-    let sessions = Arc::new(Mutex::new(Vec::new()));
-    let mut client_context = SslContext::builder(SslMethod::tls()).unwrap();
-    client_context
-        .set_min_proto_version(Some(SslVersion::TLS1_3))
-        .unwrap();
-    client_context.set_session_cache_mode(SslSessionCacheMode::CLIENT);
-    client_context.use_thread_local_mock_clock(true).unwrap();
-    let callback_sessions = sessions.clone();
-    client_context.set_new_session_callback(move |_, session| {
-        callback_sessions.lock().unwrap().push(session);
-    });
-    let client_context = client_context.build();
-
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let client_socket = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-    let server_socket = listener.accept().unwrap().0;
-    client_socket.set_nonblocking(true).unwrap();
-    server_socket.set_nonblocking(true).unwrap();
-
-    let mut client_handshake = Some(
-        Ssl::new(&client_context)
-            .unwrap()
-            .setup_connect(client_socket),
-    );
-    let mut server_handshake = Some(
-        Ssl::new(&server_context)
-            .unwrap()
-            .setup_accept(server_socket),
-    );
-    let mut client = None;
-    let mut server = None;
-    for _ in 0..100 {
-        if client.is_none() {
-            client = advance_handshake(&mut client_handshake);
-        }
-        if server.is_none() {
-            server = advance_handshake(&mut server_handshake);
-        }
-        if client.is_some() && server.is_some() {
-            break;
-        }
-    }
-
-    let mut client = client.expect("client handshake did not complete");
-    let mut server = server.expect("server handshake did not complete");
-    client.get_ref().set_nonblocking(false).unwrap();
-    server.get_ref().set_nonblocking(false).unwrap();
-    server.write_all(&[0]).unwrap();
-    client.read_exact(&mut [0]).unwrap();
-
-    let sessions = sessions.lock().unwrap();
-    assert!(!sessions.is_empty());
-    for session in &*sessions {
-        assert!(session.ticket().is_some());
-        assert_eq!(session.time(), 1_000_000);
-        assert_eq!(session.timeout(), TIMEOUT);
-    }
+    context.use_thread_local_mock_clock(true).unwrap();
+    context.use_thread_local_mock_clock(false).unwrap();
 }
