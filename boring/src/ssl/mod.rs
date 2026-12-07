@@ -117,7 +117,11 @@ pub use self::ech::{SslEchKeys, SslEchKeysRef};
 pub use self::error::{Error, ErrorCode, HandshakeError};
 pub use self::mock_clock::SslMockClockError;
 pub use self::scts::{BorrowedSctList, OwnedSctList, SctList, SctListError, SctListIter};
-pub use self::ticket_key::{TicketKeyCallbackResult, TicketKeyIv, TicketKeyName};
+pub use self::ticket_key::{
+    TicketDecryptCipherCtx, TicketDecryptCipherReady, TicketEncryptCipherCtx,
+    TicketEncryptCipherReady, TicketHmacCtx, TicketHmacReady, TicketKeyCallbackResult, TicketKeyIv,
+    TicketKeyName, TicketKeyOperation, TicketKeyOutcome,
+};
 pub use self::trust_anchors::{
     BorrowedTrustAnchorIdList, OwnedTrustAnchorIdList, TrustAnchorIdList, TrustAnchorIdListError,
     TrustAnchorIdListIter,
