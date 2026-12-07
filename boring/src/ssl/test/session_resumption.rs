@@ -11,6 +11,7 @@ use crate::ssl::SslRef;
 use crate::ssl::SslSession;
 use crate::ssl::SslSessionCacheMode;
 use crate::ssl::SslVersion;
+use crate::ssl::TicketCipher;
 use crate::ssl::TicketHmacCtx;
 use crate::ssl::TicketKeyCallbackResult;
 use crate::ssl::TicketKeyIv;
@@ -504,8 +505,11 @@ fn test_ticket_key_handler<'a>(
         TicketKeyOperation::Encrypt { cipher } => {
             state.lock().unwrap().encryption_count += 1;
 
-            let cipher =
-                cipher.init(TEST_KEY_NAME, &Cipher::aes_128_cbc(), &TEST_AES_128_CBC_KEY)?;
+            let cipher = cipher.init(
+                TEST_KEY_NAME,
+                TicketCipher::Aes128Cbc,
+                &TEST_AES_128_CBC_KEY,
+            )?;
             let hmac = hmac_ctx.init(&TEST_HMAC_KEY, &MessageDigest::sha256())?;
             Ok(TicketKeyOutcome::Issue { cipher, hmac })
         }
@@ -519,7 +523,7 @@ fn test_ticket_key_handler<'a>(
                 return Ok(TicketKeyOutcome::Decline);
             }
 
-            let cipher = cipher.init(&Cipher::aes_128_cbc(), &TEST_AES_128_CBC_KEY)?;
+            let cipher = cipher.init(TicketCipher::Aes128Cbc, &TEST_AES_128_CBC_KEY)?;
             let hmac = hmac_ctx.init(&TEST_HMAC_KEY, &MessageDigest::sha256())?;
             if renew {
                 Ok(TicketKeyOutcome::Renew { cipher, hmac })
