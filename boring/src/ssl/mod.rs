@@ -1421,10 +1421,6 @@ impl SslContextBuilder {
     ///
     /// To verify a certificate asynchronously, the callback may return `Err(SslVerifyError::Retry)`.
     /// The handshake will then pause with an error with code [`ErrorCode::WANT_CERTIFICATE_VERIFY`].
-    ///
-    /// # Panics
-    ///
-    /// This method panics if this `Ssl` is associated with a RPK context.
     #[corresponds(SSL_CTX_set_custom_verify)]
     pub fn set_custom_verify_callback<F>(&mut self, mode: SslVerifyMode, callback: F)
     where
@@ -1691,6 +1687,8 @@ impl SslContextBuilder {
         &mut self,
         file: P,
     ) -> Result<(), ErrorStack> {
+        self.ctx.try_check_x509()?;
+
         let file = path_to_cstring(file.as_ref())?;
         unsafe {
             cvt(ffi::SSL_CTX_use_certificate_chain_file(
@@ -1705,6 +1703,8 @@ impl SslContextBuilder {
     /// Use `add_extra_chain_cert` to add the remainder of the certificate chain.
     #[corresponds(SSL_CTX_use_certificate)]
     pub fn set_certificate(&mut self, cert: &X509Ref) -> Result<(), ErrorStack> {
+        self.ctx.try_check_x509()?;
+
         unsafe { cvt(ffi::SSL_CTX_use_certificate(self.as_ptr(), cert.as_ptr())) }
     }
 
@@ -2702,9 +2702,15 @@ impl SslContextRef {
     }
 
     /// Returns a shared reference to the stack of certificates making up the chain from the leaf.
+    ///
+    /// # Panics
+    ///
+    /// This method panics if this context does not support X.509 certificates.
     #[corresponds(SSL_CTX_get_extra_chain_certs)]
     #[must_use]
     pub fn extra_chain_certs(&self) -> &StackRef<X509> {
+        self.check_x509();
+
         unsafe {
             let mut chain = ptr::null_mut();
             ffi::SSL_CTX_get_extra_chain_certs(self.as_ptr(), &mut chain);
@@ -3933,17 +3939,11 @@ impl SslRef {
     }
 
     /// Like [`SslContextBuilder::set_custom_verify_callback`].
-    ///
-    /// # Panics
-    ///
-    /// This method panics if this `Ssl` is associated with a RPK context.
     #[corresponds(SSL_set_custom_verify)]
     pub fn set_custom_verify_callback<F>(&mut self, mode: SslVerifyMode, callback: F)
     where
         F: Fn(&mut SslRef) -> Result<(), SslVerifyError> + 'static + Sync + Send,
     {
-        self.ssl_context().check_x509();
-
         unsafe {
             // this needs to be in an Arc since the callback can register a new callback!
             self.replace_ex_data(Ssl::cached_ex_index(), Arc::new(callback));
@@ -4704,6 +4704,8 @@ impl SslRef {
     /// Sets the certificate.
     #[corresponds(SSL_use_certificate)]
     pub fn set_certificate(&mut self, cert: &X509Ref) -> Result<(), ErrorStack> {
+        self.ssl_context().try_check_x509()?;
+
         unsafe {
             cvt(ffi::SSL_use_certificate(self.as_ptr(), cert.as_ptr()))?;
         }
@@ -4772,6 +4774,8 @@ impl SslRef {
     /// Appends `cert` to the chain associated with the current certificate of `SSL`.
     #[corresponds(SSL_add1_chain_cert)]
     pub fn add_chain_cert(&mut self, cert: &X509Ref) -> Result<(), ErrorStack> {
+        self.ssl_context().try_check_x509()?;
+
         unsafe { cvt(ffi::SSL_add1_chain_cert(self.as_ptr(), cert.as_ptr())) }
     }
 
