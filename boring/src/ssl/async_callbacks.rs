@@ -206,10 +206,6 @@ impl SslContextBuilder {
     /// `SslContext` with [`SslRef::set_task_waker`].
     ///
     /// See [`SslContextBuilder::set_custom_verify_callback`] for the sync version of this method.
-    ///
-    /// # Panics
-    ///
-    /// This method panics if this `Ssl` is associated with a RPK context.
     pub fn set_async_custom_verify_callback<F>(&mut self, mode: SslVerifyMode, callback: F)
     where
         F: Fn(&mut SslRef) -> Result<BoxCustomVerifyFuture, SslAlert> + Send + Sync + 'static,

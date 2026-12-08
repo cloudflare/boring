@@ -80,6 +80,14 @@ fn context_verify_param_requires_x509() {
     context.verify_param_mut();
 }
 
+#[test]
+#[should_panic(expected = "This context is not configured for X.509 certificates")]
+fn extra_chain_certs_requires_x509() {
+    let method = unsafe { SslMethod::tls_with_buffer() };
+    let context = SslContext::builder(method).unwrap().build();
+    let _ = context.extra_chain_certs();
+}
+
 fn malformed_certificate_der() -> Vec<u8> {
     const MALFORMED_TIME: &[u8] = b"250231000000Z";
 
@@ -540,7 +548,11 @@ fn x509_operations_return_errors_without_x509() {
         ctx.add_client_ca(&cert).unwrap_err(),
         ctx.set_certificate_file(Path::new("unused"), SslFiletype::PEM)
             .unwrap_err(),
-        ctx.add_extra_chain_cert(cert).unwrap_err(),
+        ctx.set_certificate_chain_file(Path::new("unused"))
+            .unwrap_err(),
+        ctx.set_certificate(&cert).unwrap_err(),
+        ctx.add_extra_chain_cert(X509::from_pem(CERT).unwrap())
+            .unwrap_err(),
     ];
 
     for error in errors {
@@ -551,12 +563,38 @@ fn x509_operations_return_errors_without_x509() {
 
     let ctx = ctx.build();
     let mut ssl = Ssl::new(&ctx).unwrap();
-    let error = ssl
-        .set_verify_cert_store(X509StoreBuilder::new().unwrap().build())
-        .unwrap_err();
-    assert!(error
-        .to_string()
-        .contains("not configured for X.509 certificates"));
+    let errors = [
+        ssl.set_verify_cert_store(X509StoreBuilder::new().unwrap().build())
+            .unwrap_err(),
+        ssl.set_certificate(&cert).unwrap_err(),
+        ssl.add_chain_cert(&cert).unwrap_err(),
+    ];
+
+    for error in errors {
+        assert!(error
+            .to_string()
+            .contains("not configured for X.509 certificates"));
+    }
+}
+
+#[test]
+fn ssl_custom_verify_callback_without_x509() {
+    let server = Server::builder().build();
+    let method = unsafe { SslMethod::tls_with_buffer() };
+    let ctx = SslContext::builder(method).unwrap().build();
+    let mut ssl = Ssl::new(&ctx).unwrap();
+    let called = Arc::new(AtomicBool::new(false));
+    let callback_called = called.clone();
+
+    ssl.set_custom_verify_callback(SslVerifyMode::PEER, move |_| {
+        callback_called.store(true, Ordering::SeqCst);
+        Ok(())
+    });
+
+    let mut stream = ssl.connect(server.connect_tcp()).unwrap();
+    stream.read_exact(&mut [0]).unwrap();
+
+    assert!(called.load(Ordering::SeqCst));
 }
 
 #[test]
