@@ -14,7 +14,7 @@ use std::os::raw::c_int;
 pub type TicketKeyName = [u8; ffi::SSL_TICKET_KEY_NAME_LEN as usize];
 
 /// A session ticket initialization vector.
-pub type TicketKeyIv = [u8; ffi::EVP_MAX_IV_LENGTH as usize];
+pub type TicketKeyIv = crate::symm::CipherIv;
 
 /// A cipher supported by the session ticket key handler.
 ///
