@@ -480,7 +480,7 @@ fn apply_patch_with_git(src_path: &Path, patch_path: &Path, is_bazel: bool) -> i
 fn apply_patch_with_patch(src_path: &Path, patch_path: &Path, is_bazel: bool) -> io::Result<()> {
     let mut command = Command::new("patch");
     command.arg(if is_bazel { "-p2" } else { "-p1" });
-    command.arg(patch_path).current_dir(src_path);
+    command.arg("-i").arg(patch_path).current_dir(src_path);
     run_command(&mut command)?;
     Ok(())
 }
