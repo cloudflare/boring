@@ -4895,6 +4895,14 @@ impl SslRef {
         unsafe { cvt_0i(ffi::SSL_add1_credential(self.as_ptr(), credential.as_ptr())).map(|_| ()) }
     }
 
+    /// Removes all credentials, certificates, and private keys configured on this `Ssl`.
+    #[corresponds(SSL_certs_clear)]
+    pub fn clear_certs(&mut self) {
+        unsafe {
+            ffi::SSL_certs_clear(self.as_ptr());
+        }
+    }
+
     /// Returns the public key sent by the other peer, `None` if there is no ongoing handshake.
     #[corresponds(SSL_get0_peer_pubkey)]
     #[cfg(feature = "rpk")]

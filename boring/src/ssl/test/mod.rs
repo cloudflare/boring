@@ -32,6 +32,8 @@ mod alpn;
 mod cert_compressor;
 pub(crate) mod cert_fixture;
 mod cert_verify;
+#[cfg(feature = "credential")]
+mod credential;
 mod custom_verify;
 mod ech;
 mod mock_clock;
