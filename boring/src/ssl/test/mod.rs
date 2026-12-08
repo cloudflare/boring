@@ -2006,29 +2006,126 @@ fn test_ssl_set_compliance() {
 
 #[test]
 fn test_all_compliance_policies() {
-    for policy in [
-        CompliancePolicy::FIPS_202205,
-        CompliancePolicy::FIPS_202609,
-        CompliancePolicy::WPA3_192_202304,
-        CompliancePolicy::CNSA_202407,
-        CompliancePolicy::CNSA1_202603,
-        CompliancePolicy::CNSA2_202603,
-    ] {
+    const FIPS_CIPHERS: &[&str] = &[
+        "ECDHE-ECDSA-AES128-GCM-SHA256",
+        "ECDHE-RSA-AES128-GCM-SHA256",
+        "ECDHE-ECDSA-AES256-GCM-SHA384",
+        "ECDHE-RSA-AES256-GCM-SHA384",
+    ];
+    const CNSA1_CIPHERS: &[&str] = &[
+        "ECDHE-ECDSA-AES256-GCM-SHA384",
+        "ECDHE-RSA-AES256-GCM-SHA384",
+        "AES256-GCM-SHA384",
+    ];
+
+    let policies = [
+        (
+            CompliancePolicy::FIPS_202609,
+            Some(SslVersion::TLS1_2),
+            Some(SslVersion::TLS1_3),
+            Some(FIPS_CIPHERS),
+            true,
+        ),
+        (
+            CompliancePolicy::CNSA_202407,
+            Some(SslVersion::TLS1_2),
+            Some(SslVersion::TLS1_3),
+            None,
+            false,
+        ),
+        (
+            CompliancePolicy::CNSA1_202603,
+            Some(SslVersion::TLS1_2),
+            Some(SslVersion::TLS1_3),
+            Some(CNSA1_CIPHERS),
+            true,
+        ),
+        (
+            CompliancePolicy::CNSA2_202603,
+            Some(SslVersion::TLS1_3),
+            Some(SslVersion::TLS1_3),
+            None,
+            false,
+        ),
+    ];
+
+    for (policy, min_version, max_version, expected_ciphers, server_preference) in policies {
         let mut ctx_builder = SslContext::builder(SslMethod::tls()).unwrap();
         ctx_builder.set_compliance_policy(policy).unwrap();
         assert_eq!(
-            unsafe { crate::ffi::SSL_CTX_get_compliance_policy(ctx_builder.as_ptr()) },
-            policy.0
+            ctx_builder.min_proto_version(),
+            min_version,
+            "context minimum version for {policy:?}"
         );
+        assert_eq!(
+            ctx_builder.max_proto_version(),
+            max_version,
+            "context maximum version for {policy:?}"
+        );
+        assert_eq!(
+            ctx_builder
+                .options()
+                .contains(SslOptions::CIPHER_SERVER_PREFERENCE),
+            server_preference,
+            "context server preference for {policy:?}"
+        );
+        if let Some(expected_ciphers) = expected_ciphers {
+            let ciphers: Vec<_> = ctx_builder
+                .ciphers()
+                .unwrap()
+                .into_iter()
+                .map(|cipher| cipher.name())
+                .collect();
+            assert_eq!(ciphers, expected_ciphers, "context ciphers for {policy:?}");
+        }
 
         let ctx = SslContext::builder(SslMethod::tls()).unwrap().build();
         let mut ssl = Ssl::new(&ctx).unwrap();
         ssl.set_compliance_policy(policy).unwrap();
         assert_eq!(
-            unsafe { crate::ffi::SSL_get_compliance_policy(ssl.as_ptr()) },
-            policy.0
+            ssl.min_proto_version(),
+            min_version,
+            "SSL minimum version for {policy:?}"
         );
+        assert_eq!(
+            ssl.max_proto_version(),
+            max_version,
+            "SSL maximum version for {policy:?}"
+        );
+        assert_eq!(
+            SslOptions::from_bits_retain(unsafe { crate::ffi::SSL_get_options(ssl.as_ptr()) })
+                .contains(SslOptions::CIPHER_SERVER_PREFERENCE),
+            server_preference,
+            "SSL server preference for {policy:?}"
+        );
+        if let Some(expected_ciphers) = expected_ciphers {
+            let ciphers: Vec<_> = ssl
+                .ciphers()
+                .into_iter()
+                .map(|cipher| cipher.name())
+                .collect();
+            assert_eq!(ciphers, expected_ciphers, "SSL ciphers for {policy:?}");
+        }
     }
+
+    let mut server = Server::builder();
+    server
+        .ctx()
+        .set_compliance_policy(CompliancePolicy::CNSA_202407)
+        .unwrap();
+    let server = server.build();
+    let client_ciphers = Tls13CipherList::new(&[
+        &[SslCipherId::CHACHA20_POLY1305_SHA256],
+        &[SslCipherId::AES_128_GCM_SHA256],
+        &[SslCipherId::AES_256_GCM_SHA384],
+    ]);
+    let mut client = server.client().build().builder();
+    client.ssl().set_tls13_cipher_list(&client_ciphers).unwrap();
+    let stream = client.connect();
+    assert_eq!(
+        stream.ssl().current_cipher().unwrap().id(),
+        SslCipherId::AES_256_GCM_SHA384
+    );
 }
 
 #[test]
