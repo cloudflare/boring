@@ -1,10 +1,38 @@
-5.7.0
+5.7.1
 Notable behavior changes:
 - `X509StoreRef::objects` is deprecated and now unsafe because store mutations may invalidate the returned references.
-- `SslContextBuilder::{set_default_verify_paths, set_ca_file, load_verify_locations}` now return an error when a shared certificate store cannot be mutated.
+- X.509-only certificate APIs, including `SslContextBuilder::{set_default_verify_paths, set_ca_file, load_verify_locations}`, now return errors instead of reaching BoringSSL assertions for buffer contexts or shared certificate stores that cannot be mutated; per-connection custom verification remains supported for buffer contexts.
+- A new safe session ticket key handler supports AES-CBC ciphers.
+- New X.509 certificate revocation list APIs support parsing, building, storing, and supplying CRLs during verification.
 - `BORING_BSSL_SYSROOT` now configures CMake as well as bindgen for native builds.
-- Supported Windows cross-builds now use BoringSSL's assembly implementations.
+- Bundled `x86` and `x86_64` Windows builds now use BoringSSL's assembly implementations and require NASM.
+- `boring` no longer depends on `libc`, allowing `wasm32-unknown-unknown` builds against a WebAssembly build of BoringSSL.
+- Apple `arm64e` targets are now supported.
 
+- 2026-12-08 Allow bindgen's manual division
+- 2026-12-07 Bump deps
+- 2026-12-07 Cargo lint
+- 2026-12-08 Document NASM requirement for Windows builds
+- 2026-12-08 Support arm64e Apple targets
+- 2026-12-08 Derive ML-DSA algorithms from key variants
+- 2026-12-06 Remove the libc dependency
+- 2026-12-08 Distinguish valid unformattable relative OIDs
+- 2026-12-07 Test AES-GCM-SIV against RFC vectors
+- 2026-12-08 Test compliance policy effects
+- 2026-12-08 Reuse CipherIv for ticket IVs
+- 2026-12-08 Correct X.509 handling for buffer contexts
+- 2026-12-08 Clarify DTLS message callback documentation
+- 2026-12-08 Fix patch fallback without Git
+- 2026-12-07 Prefer time_t re-exported from sys crate
+- 2026-12-07 Bind Windows timeval from system headers
+- 2026-12-07 Restore deterministic session timeout test
+- 2026-12-07 set0 + into_ptr() would leak on error
+- 2026-12-07 into_ptr gotcha in add_extra_chain_cert
+- 2026-12-07 Use c_ types from std::os::raw
+- 2026-12-07 Limit safe ticket handlers to AES-CBC
+- 2026-12-07 Finalize builder-generated CRLs through parsing
+- 2026-12-07 Simplify git vs patch detection
+- 2026-12-07 Make CBB references affine
 - 2026-12-07 Normalize 32-bit Windows CMake processor
 - 2026-12-07 Split mock clock and session timeout tests
 - 2026-12-07 Run Windows GNU tests in CI
@@ -2603,4 +2631,3 @@ Notable behavior changes:
 - 2011-12-15 Refactored code to use core::*
 - 2011-12-15 Add manifest for rust-pkg.
 - 2011-12-15 Initial commit.
-
