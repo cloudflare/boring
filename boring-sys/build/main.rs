@@ -55,8 +55,11 @@ fn cmake_params_apple(config: &Config) -> Vec<(&'static str, &'static str)> {
 }
 
 fn get_apple_arch(config: &Config) -> &'static str {
-    match &*config.target_arch {
+    // Rust reports `target_arch = "aarch64"` for arm64e targets, so use the
+    // architecture from the target triple to preserve arm64e for CMake.
+    match config.target.split('-').next().unwrap_or_default() {
         "aarch64" => "arm64",
+        "arm64e" => "arm64e",
         "x86_64" => "x86_64",
         _ => panic!("unsupported Apple target architecture: {}", config.target),
     }
@@ -71,9 +74,9 @@ fn get_apple_sdk_name(config: &Config) -> &'static str {
     match (&*config.target_os, get_apple_arch(config), apple_env) {
         ("macos", _, "") => "macosx",
         ("ios", _, "sim") => "iphonesimulator",
-        ("ios", "arm64", "") => "iphoneos",
+        ("ios", "arm64" | "arm64e", "") => "iphoneos",
         ("tvos", _, "sim") => "appletvsimulator",
-        ("tvos", "arm64", "") => "appletvos",
+        ("tvos", "arm64" | "arm64e", "") => "appletvos",
         _ => panic!("cannot determine Apple SDK for {}", config.target),
     }
 }
