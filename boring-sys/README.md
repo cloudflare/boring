@@ -9,6 +9,11 @@ and [Raw Public Key](https://docs.rs/boring/latest/boring/ssl/struct.SslRef.html
 
 To use BoringSSL from Rust, prefer the [higher-level safe API](https://docs.rs/boring).
 
+## Windows builds
+
+Building the bundled BoringSSL sources for x86 or x86_64 Windows targets
+requires [NASM](https://www.nasm.us/) to be installed and available in `PATH`.
+
 ## Custom sysroots
 
 Set `BORING_BSSL_SYSROOT` (`BORING_BSSL_FIPS_SYSROOT` for FIPS builds) to use a
