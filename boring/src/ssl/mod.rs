@@ -1089,7 +1089,10 @@ impl SslContentType {
     /// An alert message.
     pub const ALERT: Self = Self(ffi::SSL3_RT_ALERT);
 
-    /// A complete handshake message, including its four-byte header.
+    /// A handshake message, including its header.
+    ///
+    /// In TLS, this is a complete message with a four-byte header. In DTLS, the header is
+    /// 12 bytes, and sent messages are reported once per fragment, including retransmissions.
     pub const HANDSHAKE: Self = Self(ffi::SSL3_RT_HANDSHAKE);
 
     /// A DTLS acknowledgement.
@@ -1145,7 +1148,9 @@ impl<'a> SslMessage<'a> {
 
     /// Returns the message bytes.
     ///
-    /// Handshake messages begin with the handshake type and three-byte length.
+    /// In TLS, handshake messages begin with a four-byte header containing the handshake type and
+    /// message length. In DTLS, they begin with a 12-byte header which additionally contains the
+    /// message sequence, fragment offset, and fragment length.
     #[must_use]
     pub fn bytes(&self) -> &'a [u8] {
         self.bytes
