@@ -85,6 +85,40 @@ jobs:
             echo 2>&1 "error: boring dependencies must match workspace version $WORKSPACE_VERSION"
             exit 1
           fi
+
+  test-patch-without-git:
+    name: Test patch fallback without Git
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: 'recursive'
+      - name: Install Rust
+        run: rustup update stable --no-self-update && rustup default stable
+      - name: Fetch dependencies
+        run: cargo fetch --locked
+      - name: Test patch fallback
+        shell: bash
+        run: |
+          git_path="$(command -v git)"
+          hidden_git="${git_path}.ci-hidden"
+
+          restore_git() {
+            sudo mv "$hidden_git" "$git_path"
+          }
+          trap restore_git EXIT
+
+          sudo mv "$git_path" "$hidden_git"
+          hash -r
+
+          if command -v git; then
+            echo "Git is still available"
+            exit 1
+          fi
+
+          command -v patch
+          cargo test -p boring-sys --test patches
+
   test:
     name: Test
     runs-on: ${{ matrix.os }}
