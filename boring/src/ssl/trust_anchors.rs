@@ -46,6 +46,9 @@ impl fmt::Debug for DebugIds<'_> {
         for id in self.0.borrow_mut().by_ref() {
             match cbb.cbb().push_asn1_relative_oid_from_der_to_text(id) {
                 Ok(cbb) => debug.entry(&DebugRelativeOid(cbb.as_bytes())),
+                Err(()) if is_valid_asn1_relative_oid(id) => {
+                    debug.entry(&RelativeOidBytes(DebugBytes::new(id)))
+                }
                 Err(()) => debug.entry(&InvalidRelativeOid(DebugBytes::new(id))),
             };
         }
@@ -60,6 +63,20 @@ impl fmt::Debug for DebugRelativeOid<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let text = std::str::from_utf8(self.0).expect("relative OID text is ASCII");
         f.write_str(text)
+    }
+}
+
+fn is_valid_asn1_relative_oid(der: &[u8]) -> bool {
+    let cbs = ffi::cbs_init(der);
+    // SAFETY: `cbs` borrows `der`, which remains live for this call.
+    unsafe { ffi::CBS_is_valid_asn1_relative_oid(&cbs) == 1 }
+}
+
+struct RelativeOidBytes<'a>(DebugBytes<'a>);
+
+impl fmt::Debug for RelativeOidBytes<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("RelativeOidBytes").field(&self.0).finish()
     }
 }
 

@@ -112,6 +112,17 @@ fn trust_anchor_id_list_debug_falls_back_for_invalid_relative_oid() {
 }
 
 #[test]
+fn trust_anchor_id_list_debug_preserves_unrepresentable_relative_oid() {
+    let id = [0x82, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00];
+    let ids = TrustAnchorIdList::new(&[id]).unwrap();
+
+    assert_eq!(
+        format!("{ids:?}"),
+        r#"TrustAnchorIdList { ids: [RelativeOidBytes(b"\x82\x80\x80\x80\x80\x80\x80\x80\x80\x00")] }"#
+    );
+}
+
+#[test]
 fn trust_anchor_id_list_debug_recovers_after_invalid_relative_oid() {
     let ids = TrustAnchorIdList::from_bytes_unchecked(&[1, 0x80, 1, 9]);
 
