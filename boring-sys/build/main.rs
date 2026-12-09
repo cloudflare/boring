@@ -808,6 +808,7 @@ fn generate_bindings(config: &Config) -> Result<PathBuf, Box<dyn std::error::Err
         "rand.h",
         "rc4.h",
         "ripemd.h",
+        "sha.h",
         "siphash.h",
         "slhdsa.h",
         "srtp.h",

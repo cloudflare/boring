@@ -56,66 +56,54 @@ use std::os::raw::c_void;
 #[inline]
 #[must_use]
 pub fn sha1(data: &[u8]) -> [u8; 20] {
-    unsafe {
-        let mut hash: MaybeUninit<[u8; 20]> = MaybeUninit::uninit();
-        ffi::SHA1(data.as_ptr(), data.len(), hash.as_mut_ptr().cast());
-        hash.assume_init()
-    }
+    let mut hasher = Sha1::new();
+    hasher.update(data);
+    hasher.finish()
 }
 
 /// Computes the SHA224 hash of some data.
 #[inline]
 #[must_use]
 pub fn sha224(data: &[u8]) -> [u8; 28] {
-    unsafe {
-        let mut hash: MaybeUninit<[u8; 28]> = MaybeUninit::uninit();
-        ffi::SHA224(data.as_ptr(), data.len(), hash.as_mut_ptr().cast());
-        hash.assume_init()
-    }
+    let mut hasher = Sha224::new();
+    hasher.update(data);
+    hasher.finish()
 }
 
 /// Computes the SHA256 hash of some data.
 #[inline]
 #[must_use]
 pub fn sha256(data: &[u8]) -> [u8; 32] {
-    unsafe {
-        let mut hash: MaybeUninit<[u8; 32]> = MaybeUninit::uninit();
-        ffi::SHA256(data.as_ptr(), data.len(), hash.as_mut_ptr().cast());
-        hash.assume_init()
-    }
+    let mut hasher = Sha256::new();
+    hasher.update(data);
+    hasher.finish()
 }
 
 /// Computes the SHA384 hash of some data.
 #[inline]
 #[must_use]
 pub fn sha384(data: &[u8]) -> [u8; 48] {
-    unsafe {
-        let mut hash: MaybeUninit<[u8; 48]> = MaybeUninit::uninit();
-        ffi::SHA384(data.as_ptr(), data.len(), hash.as_mut_ptr().cast());
-        hash.assume_init()
-    }
+    let mut hasher = Sha384::new();
+    hasher.update(data);
+    hasher.finish()
 }
 
 /// Computes the SHA512 hash of some data.
 #[inline]
 #[must_use]
 pub fn sha512(data: &[u8]) -> [u8; 64] {
-    unsafe {
-        let mut hash: MaybeUninit<[u8; 64]> = MaybeUninit::uninit();
-        ffi::SHA512(data.as_ptr(), data.len(), hash.as_mut_ptr().cast());
-        hash.assume_init()
-    }
+    let mut hasher = Sha512::new();
+    hasher.update(data);
+    hasher.finish()
 }
 
 /// Computes the SHA512-256 hash of some data.
 #[inline]
 #[must_use]
 pub fn sha512_256(data: &[u8]) -> [u8; 32] {
-    unsafe {
-        let mut hash: MaybeUninit<[u8; 32]> = MaybeUninit::uninit();
-        ffi::SHA512_256(data.as_ptr(), data.len(), hash.as_mut_ptr().cast());
-        hash.assume_init()
-    }
+    let mut hasher = Sha512_256::new();
+    hasher.update(data);
+    hasher.finish()
 }
 
 /// An object which calculates a SHA1 hash of some data.
