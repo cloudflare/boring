@@ -1,5 +1,5 @@
 use super::{SslContextBuilder, SslRef};
-use crate::cbb::FixedCbb;
+use crate::cbb::relative_oid_to_text;
 use crate::error::ErrorStack;
 use crate::util::DebugBytes;
 use crate::{cvt, ffi};
@@ -39,13 +39,12 @@ struct DebugIds<'a>(RefCell<TrustAnchorIdListIter<'a>>);
 impl fmt::Debug for DebugIds<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let capacity = usize::from(u8::MAX) * 4;
-        let mut text = Vec::with_capacity(capacity);
-        let mut cbb = FixedCbb::new(&mut text.spare_capacity_mut()[..capacity]);
+        let mut text = Box::<[u8]>::new_uninit_slice(capacity);
         let mut debug = f.debug_list();
 
         for id in self.0.borrow_mut().by_ref() {
-            match cbb.cbb().push_asn1_relative_oid_from_der_to_text(id) {
-                Ok(cbb) => debug.entry(&DebugRelativeOid(cbb.as_bytes())),
+            match relative_oid_to_text(text.as_mut(), id) {
+                Ok(text) => debug.entry(&DebugRelativeOid(text)),
                 Err(()) if is_valid_asn1_relative_oid(id) => {
                     debug.entry(&RelativeOidBytes(DebugBytes::new(id)))
                 }

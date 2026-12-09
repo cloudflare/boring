@@ -116,6 +116,7 @@ mod macros;
 
 mod bio;
 mod cbb;
+pub mod crypto_buffer;
 #[macro_use]
 mod util;
 pub mod aead;

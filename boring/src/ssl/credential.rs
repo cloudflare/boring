@@ -1,4 +1,6 @@
 #[cfg(feature = "rpk")]
+use crate::crypto_buffer::CryptoBuffer;
+#[cfg(feature = "rpk")]
 use crate::cvt_p;
 use crate::error::ErrorStack;
 use crate::ex_data::Index;
@@ -219,26 +221,10 @@ impl SslCredentialBuilder {
     #[corresponds(SSL_CREDENTIAL_set1_spki)]
     #[cfg(feature = "rpk")]
     pub fn set_spki_bytes(&mut self, spki: Option<&[u8]>) -> Result<(), ErrorStack> {
-        unsafe {
-            let spki = spki
-                .map(|spki| {
-                    cvt_p(ffi::CRYPTO_BUFFER_new(
-                        spki.as_ptr(),
-                        spki.len(),
-                        ptr::null_mut(),
-                    ))
-                })
-                .transpose()?
-                .unwrap_or(ptr::null_mut());
+        let spki = spki.map(CryptoBuffer::copy_from_slice).transpose()?;
+        let spki = spki.as_ref().map_or(ptr::null_mut(), ForeignType::as_ptr);
 
-            let ret = cvt_0i(ffi::SSL_CREDENTIAL_set1_spki(self.0.as_ptr(), spki)).map(|_| ());
-
-            if !spki.is_null() {
-                ffi::CRYPTO_BUFFER_free(spki);
-            }
-
-            ret
-        }
+        unsafe { cvt_0i(ffi::SSL_CREDENTIAL_set1_spki(self.0.as_ptr(), spki)).map(|_| ()) }
     }
 
     #[must_use]

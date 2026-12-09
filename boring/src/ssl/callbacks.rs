@@ -7,14 +7,13 @@ use super::{
     SslInfoCallbackValue, SslMessage, SslRef, SslSession, SslSessionRef, SslSignatureAlgorithm,
     SslVerifyError,
 };
-use crate::cbb::{CbbRef, CbbWriter};
+use crate::cbb::{Cbb, CbbHandle, CbbPoison};
 use crate::error::ErrorStack;
 use crate::ffi;
 use crate::x509::{X509StoreContext, X509StoreContextRef};
 use foreign_types::ForeignType;
 use foreign_types::ForeignTypeRef;
 use std::ffi::CStr;
-use std::mem;
 use std::os::raw::{c_char, c_int, c_uchar, c_uint, c_void};
 use std::ptr;
 use std::slice;
@@ -645,11 +644,16 @@ where
     // SAFETY: BoringSSL passes a span backed by the certificate message.
     let input_slice = unsafe { slice::from_raw_parts(input, input_len) };
     // SAFETY: BoringSSL provides a unique CBB for the duration of the callback.
-    let cbb = unsafe { CbbRef::from_ptr(out) };
-    let mut writer = CbbWriter::new(cbb);
-    let result = compressor.compress(input_slice, &mut writer);
-    let writer_result = writer.into_result();
-    if result.is_err() || writer_result.is_err() {
+    let Some(out) = (unsafe { out.as_mut() }) else {
+        return 0;
+    };
+    // SAFETY: BoringSSL provides a valid CBB, and failure is propagated below.
+    let mut poison = CbbPoison::default();
+    let callback_failed = {
+        let mut cbb = unsafe { CbbHandle::from_raw_parts(out, &mut poison) };
+        compressor.compress(input_slice, &mut cbb).is_err() || cbb.is_poisoned()
+    };
+    if callback_failed {
         return 0;
     }
 
@@ -678,70 +682,29 @@ where
         .ex_data(SslContext::cached_ex_index::<C>())
         .expect("BUG: certificate compression missed");
 
-    let Ok(mut decompression_buffer) = CryptoBufferBuilder::with_capacity(uncompressed_len) else {
-        return 0;
+    let mut decompression_buffer = match Cbb::with_capacity(uncompressed_len) {
+        Ok(buffer) => buffer,
+        Err(error) => {
+            error.put();
+            return 0;
+        }
     };
 
     // SAFETY: BoringSSL passes a span backed by the compressed certificate message.
     let input_slice = unsafe { slice::from_raw_parts(input, input_len) };
 
-    if compressor
-        .decompress(input_slice, decompression_buffer.as_writer())
+    let callback_failed = compressor
+        .decompress(input_slice, &mut decompression_buffer.handle())
         .is_err()
-    {
+        || decompression_buffer.is_poisoned();
+    if callback_failed {
         return 0;
     }
 
-    let Ok(crypto_buffer) = decompression_buffer.build() else {
+    let Ok(crypto_buffer) = decompression_buffer.finish().map(|buffer| buffer.freeze()) else {
         return 0;
     };
 
-    unsafe { *out = crypto_buffer };
+    unsafe { *out = crypto_buffer.into_ptr() };
     1
-}
-
-struct CryptoBufferBuilder<'a> {
-    buffer: *mut ffi::CRYPTO_BUFFER,
-    cursor: std::io::Cursor<&'a mut [u8]>,
-}
-
-impl<'a> CryptoBufferBuilder<'a> {
-    fn with_capacity(capacity: usize) -> Result<CryptoBufferBuilder<'a>, ErrorStack> {
-        let mut data: *mut u8 = ptr::null_mut();
-        let buffer = unsafe { crate::cvt_p(ffi::CRYPTO_BUFFER_alloc(&mut data, capacity))? };
-        let data = if capacity == 0 {
-            &mut []
-        } else {
-            // SAFETY: a successful non-empty allocation provides `capacity` writable bytes.
-            unsafe { slice::from_raw_parts_mut(data, capacity) }
-        };
-        Ok(CryptoBufferBuilder {
-            buffer,
-            cursor: std::io::Cursor::new(data),
-        })
-    }
-
-    fn as_writer(&mut self) -> &mut (impl std::io::Write + 'a) {
-        &mut self.cursor
-    }
-
-    fn build(mut self) -> Result<*mut ffi::CRYPTO_BUFFER, ErrorStack> {
-        let buffer_capacity = unsafe { ffi::CRYPTO_BUFFER_len(self.buffer) };
-        if self.cursor.position() != buffer_capacity as u64 {
-            // Make sure all bytes in buffer initialized as required by Boring SSL.
-            return Err(ErrorStack::internal_error_str("invalid len"));
-        }
-        // Drop is no-op if the buffer is null
-        Ok(mem::replace(&mut self.buffer, ptr::null_mut()))
-    }
-}
-
-impl Drop for CryptoBufferBuilder<'_> {
-    fn drop(&mut self) {
-        if !self.buffer.is_null() {
-            unsafe {
-                boring_sys::CRYPTO_BUFFER_free(self.buffer);
-            }
-        }
-    }
 }

@@ -77,6 +77,7 @@ use std::slice;
 use std::str;
 use std::sync::{Arc, LazyLock, Mutex};
 
+use crate::crypto_buffer::CryptoBuffer;
 use crate::dh::DhRef;
 use crate::ec::EcKeyRef;
 use crate::error::ErrorStack;
@@ -116,7 +117,7 @@ pub use self::credential::{SslCredential, SslCredentialBuilder, SslCredentialRef
 pub use self::ech::{SslEchKeys, SslEchKeysRef};
 pub use self::error::{Error, ErrorCode, HandshakeError};
 pub use self::mock_clock::SslMockClockError;
-pub use self::scts::{BorrowedSctList, OwnedSctList, SctList, SctListError, SctListIter};
+pub use self::scts::{BorrowedSctList, BufferedSctList, SctList, SctListError, SctListIter};
 pub use self::ticket_key::{
     TicketCipher, TicketDecryptCipherCtx, TicketDecryptCipherReady, TicketEncryptCipherCtx,
     TicketEncryptCipherReady, TicketHmacCtx, TicketHmacReady, TicketKeyCallbackResult, TicketKeyIv,
@@ -1628,6 +1629,15 @@ impl SslContextBuilder {
             ffi::SSL_CTX_set_client_CA_list(self.as_ptr(), list.as_ptr());
             mem::forget(list);
         }
+    }
+
+    /// Sets the DER-encoded CA names sent to clients when requesting client certificates.
+    ///
+    /// Each buffer must contain one DER-encoded X.509 distinguished name. These names only guide
+    /// client certificate selection and are not automatically trusted by this method.
+    #[corresponds(SSL_CTX_set0_client_CAs)]
+    pub fn set_client_ca_stack(&mut self, stack: Stack<CryptoBuffer>) {
+        unsafe { ffi::SSL_CTX_set0_client_CAs(self.as_ptr(), stack.into_ptr()) }
     }
 
     /// Add the provided CA certificate to the list sent by the server to the client when
@@ -4749,6 +4759,15 @@ impl SslRef {
 
         unsafe { ffi::SSL_set_client_CA_list(self.as_ptr(), list.as_ptr()) }
         mem::forget(list);
+    }
+
+    /// Sets the DER-encoded CA names sent to clients when requesting client certificates.
+    ///
+    /// Each buffer must contain one DER-encoded X.509 distinguished name. These names only guide
+    /// client certificate selection and are not automatically trusted by this method.
+    #[corresponds(SSL_set0_client_CAs)]
+    pub fn set_client_ca_stack(&mut self, stack: Stack<CryptoBuffer>) {
+        unsafe { ffi::SSL_set0_client_CAs(self.as_ptr(), stack.into_ptr()) }
     }
 
     /// Sets the private key.

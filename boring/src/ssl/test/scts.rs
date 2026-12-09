@@ -1,11 +1,13 @@
 use super::server::Server;
-use crate::ssl::{BorrowedSctList, OwnedSctList, Ssl, SslContext, SslMethod};
+use crate::ssl::{BorrowedSctList, BufferedSctList, Ssl, SslContext, SslMethod};
 
 #[test]
 fn set_signed_cert_timestamp_list() {
-    let list = OwnedSctList::new(&[vec![0]]).unwrap();
+    let list = BufferedSctList::new(&[vec![0]]).unwrap();
+    let borrowed = BorrowedSctList::from_bytes(list.as_bytes()).unwrap();
     let mut context = SslContext::builder(SslMethod::tls()).unwrap();
     context.set_signed_cert_timestamp_list(&list).unwrap();
+    context.set_signed_cert_timestamp_list(&borrowed).unwrap();
     context
         .set_signed_cert_timestamp_list_bytes(list.as_bytes())
         .unwrap();
@@ -17,6 +19,7 @@ fn set_signed_cert_timestamp_list() {
     let mut ssl = Ssl::new(&context).unwrap();
 
     ssl.set_signed_cert_timestamp_list(&list).unwrap();
+    ssl.set_signed_cert_timestamp_list(&borrowed).unwrap();
     ssl.set_signed_cert_timestamp_list_bytes(list.as_bytes())
         .unwrap();
     assert!(ssl.set_signed_cert_timestamp_list_bytes(&[0, 0]).is_err());
@@ -24,7 +27,7 @@ fn set_signed_cert_timestamp_list() {
 
 #[test]
 fn signed_cert_timestamp_list_bytes() {
-    let list = OwnedSctList::new(&[vec![1, 2], vec![3]]).unwrap();
+    let list = BufferedSctList::new(&[vec![1, 2], vec![3]]).unwrap();
     let expected = list.as_bytes().to_vec();
     let mut server = Server::builder();
     server
@@ -89,7 +92,7 @@ fn signed_cert_timestamp_list_bytes_absent() {
 
 #[test]
 fn signed_cert_timestamp_list_encodes_vecs() {
-    let list = OwnedSctList::new(&[vec![1, 2], vec![3]]).unwrap();
+    let list = BufferedSctList::new(&[vec![1, 2], vec![3]]).unwrap();
 
     assert_eq!(list.as_bytes(), &[0, 7, 0, 2, 1, 2, 0, 1, 3]);
 }
@@ -97,7 +100,7 @@ fn signed_cert_timestamp_list_encodes_vecs() {
 #[test]
 fn signed_cert_timestamp_list_encodes_slices() {
     let scts: &[&[u8]] = &[&[1, 2], &[3]];
-    let list = OwnedSctList::new(scts).unwrap();
+    let list = BufferedSctList::new(scts).unwrap();
 
     assert_eq!(list.as_bytes(), &[0, 7, 0, 2, 1, 2, 0, 1, 3]);
     assert_eq!((&list).into_iter().collect::<Vec<_>>(), scts);
@@ -121,15 +124,15 @@ fn signed_cert_timestamp_list_from_bytes_borrows() {
 }
 
 #[test]
-fn signed_cert_timestamp_list_converts_between_owned_and_borrowed() {
-    let owned = OwnedSctList::new(&[&[1, 2][..], &[3][..]]).unwrap();
-    let borrowed: BorrowedSctList<'_> = owned.as_ref();
+fn signed_cert_timestamp_list_converts_between_buffered_and_borrowed() {
+    let buffered = BufferedSctList::new(&[&[1, 2][..], &[3][..]]).unwrap();
+    let borrowed: BorrowedSctList<'_> = buffered.as_ref();
 
-    assert_eq!(borrowed.as_bytes().as_ptr(), owned.as_bytes().as_ptr());
+    assert_eq!(borrowed.as_bytes().as_ptr(), buffered.as_bytes().as_ptr());
 
-    let copied: OwnedSctList = borrowed.to_owned();
-    assert_eq!(copied.as_bytes(), owned.as_bytes());
-    assert_ne!(copied.as_bytes().as_ptr(), owned.as_bytes().as_ptr());
+    let copied: BufferedSctList = borrowed.to_buffered().unwrap();
+    assert_eq!(copied.as_bytes(), buffered.as_bytes());
+    assert_ne!(copied.as_bytes().as_ptr(), buffered.as_bytes().as_ptr());
     assert_eq!(copied.clone().as_bytes(), copied.as_bytes());
 }
 
@@ -216,7 +219,7 @@ fn signed_cert_timestamp_list_from_bytes_rejects_truncated_sct() {
 
 #[test]
 fn signed_cert_timestamp_list_rejects_empty_list() {
-    let error = OwnedSctList::new::<&[u8]>(&[]).unwrap_err();
+    let error = BufferedSctList::new::<&[u8]>(&[]).unwrap_err();
 
     assert_eq!(
         error.to_string(),
@@ -226,14 +229,14 @@ fn signed_cert_timestamp_list_rejects_empty_list() {
 
 #[test]
 fn signed_cert_timestamp_list_rejects_empty_sct() {
-    let error = OwnedSctList::new(&[&[]]).unwrap_err();
+    let error = BufferedSctList::new(&[&[]]).unwrap_err();
 
     assert_eq!(error.to_string(), "SCT at index 0 must not be empty");
 }
 
 #[test]
 fn signed_cert_timestamp_list_rejects_oversized_sct() {
-    let error = OwnedSctList::new(&[vec![0; u16::MAX as usize + 1]]).unwrap_err();
+    let error = BufferedSctList::new(&[vec![0; u16::MAX as usize + 1]]).unwrap_err();
 
     assert_eq!(
         error.to_string(),
@@ -243,7 +246,7 @@ fn signed_cert_timestamp_list_rejects_oversized_sct() {
 
 #[test]
 fn signed_cert_timestamp_list_rejects_oversized_payload() {
-    let error = OwnedSctList::new(&[vec![0; u16::MAX as usize - 1]]).unwrap_err();
+    let error = BufferedSctList::new(&[vec![0; u16::MAX as usize - 1]]).unwrap_err();
 
     assert_eq!(
         error.to_string(),
