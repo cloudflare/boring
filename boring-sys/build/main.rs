@@ -395,7 +395,7 @@ fn get_extra_clang_args_for_bindgen(config: &Config) -> Vec<String> {
 }
 
 fn ensure_patches_applied(config: &Config) -> io::Result<()> {
-    if config.env.assume_patched || config.env.path.is_some() {
+    if config.env.assume_patched || config.env.path.is_some() || config.env.no_link {
         println!(
             "cargo:warning=skipping patches application, provided\
             native BoringSSL is expected to have the patches included"
@@ -654,7 +654,7 @@ fn main() -> ExitCode {
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::from_env()?;
     ensure_patches_applied(&config)?;
-    if !config.env.docs_rs {
+    if !config.env.docs_rs && !config.env.no_link {
         emit_link_directives(&config);
     }
     generate_bindings(&config).map_err(|e| format!("could not generate bindings: {e}"))?;
