@@ -21,6 +21,14 @@ custom sysroot. The sysroot is passed to bindgen and, unless
 `CMAKE_TOOLCHAIN_FILE` is set, to CMake for native and cross-compilation builds.
 Custom CMake toolchain files are responsible for configuring their own sysroot.
 
+## Externally linked BoringSSL
+
+Set `BORING_BSSL_NO_LINK=1` (`BORING_BSSL_FIPS_NO_LINK=1` for FIPS builds)
+together with `BORING_BSSL_INCLUDE_PATH` (`BORING_BSSL_FIPS_INCLUDE_PATH`)
+when an external build system such as Bazel builds and links BoringSSL
+directly. This skips building BoringSSL and emitting Cargo link directives,
+and only generates the Rust FFI bindings from the provided headers.
+
 ## Contribution
 
 Unless you explicitly state otherwise, any contribution intentionally

@@ -46,6 +46,7 @@ pub(crate) struct Env {
     /// C compiler (ignored if using FIPS)
     pub(crate) cc: Option<OsString>,
     pub(crate) cxx: Option<OsString>,
+    pub(crate) no_link: bool,
     pub(crate) docs_rs: bool,
     /// If set, built artifacts (libraries and patched headers) will be copied
     /// into this directory. The directory must exist and be empty.
@@ -112,14 +113,14 @@ impl Config {
             return Err("`fips` and `rpk` features are mutually exclusive");
         }
 
-        let is_precompiled_native_lib = self.env.path.is_some();
+        let is_precompiled_native_lib = self.env.path.is_some() || self.env.no_link;
         let is_external_native_lib_source =
             !is_precompiled_native_lib && self.env.source_path.is_none();
 
         if self.env.assume_patched && is_external_native_lib_source {
             return Err(
                 "`BORING_BSSL_{{,_FIPS}}_ASSUME_PATCHED` env variable is supposed to be used with\
-                `BORING_BSSL{{,_FIPS}}_PATH` or `BORING_BSSL{{,_FIPS}}_SOURCE_PATH` env variables",
+                `BORING_BSSL{{,_FIPS}}_PATH`, `BORING_BSSL{{,_FIPS}}_NO_LINK`, or `BORING_BSSL{{,_FIPS}}_SOURCE_PATH` env variables",
             );
         }
 
@@ -136,7 +137,7 @@ impl Config {
         }
 
         if self.env.export_to_install_dir.is_some() && is_precompiled_native_lib {
-            return Err("`BORING_BSSL{{,_FIPS_}}INSTALL_DIR` cannot be used together with a precompiled library");
+            return Err("`BORING_BSSL{{,_FIPS_}}INSTALL_DIR` cannot be used together with a precompiled or externally linked library");
         }
         Ok(())
     }
@@ -230,6 +231,7 @@ impl Env {
             // matches the `cc` crate
             cc: target_only_var("CC"),
             cxx: target_only_var("CXX"),
+            no_link: boringssl_var("BORING_BSSL_NO_LINK").is_some_and(|v| !v.is_empty()),
             docs_rs: var("DOCS_RS").is_some(),
             export_to_install_dir: boringssl_var("BORING_BSSL_INSTALL_DIR").map(PathBuf::from),
         }
