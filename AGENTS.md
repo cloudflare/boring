@@ -4,6 +4,12 @@
   `slice::from_raw_parts(_mut)`, including when length is zero.
 - Slice pointers must be non-null even when length is zero.
 - Bind retained method tables as `&'static` to prove const promotion occurred.
+- For infallible `set0` functions that take ownership, pass the owned value with
+  `into_ptr()`. For fallible `set0` functions, pass `as_ptr()` and call
+  `mem::forget` only after success so the value is dropped on failure.
+- `Cbb<CryptoBufferMut>` mutably aliases an otherwise immutable,
+  reference-counted buffer. Never expose or clone its backing storage while the
+  `Cbb` exists.
 
 # SSL callbacks
 

@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use crate::asn1::Asn1StringRef;
+use crate::crypto_buffer::CryptoBuffer;
 use crate::error::ErrorStack;
 use crate::hash::MessageDigest;
 use crate::pkey::{Id, PKey};
@@ -22,6 +23,7 @@ use crate::ssl::{
     SslSignatureAlgorithm, SslStream, SslVerifyMode, Tls13CipherList, WireSignatureAlgorithm,
 };
 use crate::ssl::{HandshakeError, SslVersion};
+use crate::stack::{Stack, StackRef};
 use crate::x509::store::X509StoreBuilder;
 use crate::x509::verify::{X509CheckFlags, X509VerifyFlags};
 use crate::x509::{X509Name, X509};
@@ -1201,6 +1203,62 @@ fn client_ca_list() {
 
     let mut ctx = SslContext::builder(SslMethod::tls()).unwrap();
     ctx.set_client_ca_list(names);
+}
+
+fn crypto_buffer_stack(bytes: &[u8]) -> Stack<CryptoBuffer> {
+    let mut stack = Stack::new().unwrap();
+    stack
+        .push(CryptoBuffer::copy_from_slice(bytes).unwrap())
+        .unwrap();
+    stack
+}
+
+#[test]
+fn client_ca_stack() {
+    let context_name = X509::from_pem(ROOT_CERT)
+        .unwrap()
+        .subject_name()
+        .to_der()
+        .unwrap();
+    let connection_name = X509::from_pem(CERT)
+        .unwrap()
+        .subject_name()
+        .to_der()
+        .unwrap();
+    assert_ne!(context_name, connection_name);
+
+    let mut ctx = SslContext::builder(SslMethod::tls()).unwrap();
+    ctx.set_client_ca_stack(crypto_buffer_stack(&context_name));
+
+    unsafe {
+        let names = ffi::SSL_CTX_get_client_CA_list(ctx.as_ptr());
+        assert!(!names.is_null());
+        let names = StackRef::<X509Name>::from_ptr(names);
+        assert_eq!(names.len(), 1);
+        assert_eq!(names[0].to_der().unwrap(), context_name);
+    }
+
+    let ctx = ctx.build();
+    let mut ssl = Ssl::new(&ctx).unwrap();
+    ssl.set_client_ca_stack(crypto_buffer_stack(&connection_name));
+
+    unsafe {
+        let names = ffi::SSL_get_client_CA_list(ssl.as_ptr());
+        assert!(!names.is_null());
+        let names = StackRef::<X509Name>::from_ptr(names);
+        assert_eq!(names.len(), 1);
+        assert_eq!(names[0].to_der().unwrap(), connection_name);
+    }
+}
+
+#[test]
+fn client_ca_stack_supports_buffer_contexts() {
+    let mut ctx = SslContext::builder(unsafe { SslMethod::tls_with_buffer() }).unwrap();
+    ctx.set_client_ca_stack(crypto_buffer_stack(b"context CA"));
+
+    let ctx = ctx.build();
+    let mut ssl = Ssl::new(&ctx).unwrap();
+    ssl.set_client_ca_stack(crypto_buffer_stack(b"connection CA"));
 }
 
 #[test]

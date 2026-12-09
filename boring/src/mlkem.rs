@@ -19,7 +19,7 @@ use std::fmt;
 use std::mem::MaybeUninit;
 
 #[cfg(test)]
-use crate::cbb::FixedCbb;
+use crate::cbb::marshal_into;
 use crate::cvt;
 use crate::error::ErrorStack;
 use crate::ffi;
@@ -266,23 +266,16 @@ impl MlKem768PrivateKey {
             ffi::init();
             let mut parsed: MaybeUninit<ffi::MLKEM768_public_key> = MaybeUninit::uninit();
             ffi::MLKEM768_public_from_private(parsed.as_mut_ptr(), &self.expanded);
+            let parsed = parsed.assume_init();
 
             let mut bytes = [MaybeUninit::uninit(); MlKem768PublicKey::PUBLIC_KEY_BYTES];
-            {
-                let mut builder = FixedCbb::new(&mut bytes);
-                let mut cbb = builder.cbb();
-                cvt(ffi::MLKEM768_marshal_public_key(
-                    cbb.as_mut_ptr(),
-                    parsed.as_ptr(),
-                ))?;
-            }
+            // SAFETY: `parsed` is initialized above, and successful marshalling
+            // initializes the fixed-size public key.
+            marshal_into(&mut bytes, ffi::MLKEM768_marshal_public_key, &parsed)?;
             // SAFETY: successful marshalling initializes the fixed-size public key.
             let bytes = bytes.map(|byte| byte.assume_init());
 
-            Ok(MlKem768PublicKey {
-                bytes,
-                parsed: parsed.assume_init(),
-            })
+            Ok(MlKem768PublicKey { bytes, parsed })
         }
     }
 
@@ -471,23 +464,16 @@ impl MlKem1024PrivateKey {
             ffi::init();
             let mut parsed: MaybeUninit<ffi::MLKEM1024_public_key> = MaybeUninit::uninit();
             ffi::MLKEM1024_public_from_private(parsed.as_mut_ptr(), &self.expanded);
+            let parsed = parsed.assume_init();
 
             let mut bytes = [MaybeUninit::uninit(); MlKem1024PublicKey::PUBLIC_KEY_BYTES];
-            {
-                let mut builder = FixedCbb::new(&mut bytes);
-                let mut cbb = builder.cbb();
-                cvt(ffi::MLKEM1024_marshal_public_key(
-                    cbb.as_mut_ptr(),
-                    parsed.as_ptr(),
-                ))?;
-            }
+            // SAFETY: `parsed` is initialized above, and successful marshalling
+            // initializes the fixed-size public key.
+            marshal_into(&mut bytes, ffi::MLKEM1024_marshal_public_key, &parsed)?;
             // SAFETY: successful marshalling initializes the fixed-size public key.
             let bytes = bytes.map(|byte| byte.assume_init());
 
-            Ok(MlKem1024PublicKey {
-                bytes,
-                parsed: parsed.assume_init(),
-            })
+            Ok(MlKem1024PublicKey { bytes, parsed })
         }
     }
 

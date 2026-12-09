@@ -1,4 +1,6 @@
 use super::{SslContextBuilder, SslRef, SslSessionRef};
+use crate::cbb::Cbb;
+use crate::crypto_buffer::CryptoBuffer;
 use crate::error::ErrorStack;
 use crate::util::DebugBytes;
 use crate::{cvt, ffi};
@@ -13,8 +15,8 @@ use std::slice;
 #[derive(Clone)]
 pub struct SctList<T>(T);
 
-/// An owned serialized list of signed certificate timestamps.
-pub type OwnedSctList = SctList<Box<[u8]>>;
+/// A serialized list of signed certificate timestamps backed by a [`CryptoBuffer`].
+pub type BufferedSctList = SctList<CryptoBuffer>;
 
 /// A borrowed serialized list of signed certificate timestamps.
 pub type BorrowedSctList<'a> = SctList<&'a [u8]>;
@@ -43,7 +45,7 @@ impl fmt::Debug for DebugScts<'_> {
     }
 }
 
-impl SctList<Box<[u8]>> {
+impl SctList<CryptoBuffer> {
     /// Serializes one or more SCTs as an RFC 6962 `SignedCertificateTimestampList`.
     pub fn new<T: AsRef<[u8]>>(scts: &[T]) -> Result<Self, SctListError> {
         if scts.is_empty() {
@@ -77,16 +79,31 @@ impl SctList<Box<[u8]>> {
         let encoded_len = 2usize
             .checked_add(encoded_scts_len)
             .ok_or(SctListError(SctListErrorKind::LengthOverflow))?;
-        let mut encoded = Vec::with_capacity(encoded_len);
-        encoded.extend_from_slice(&(encoded_scts_len as u16).to_be_bytes());
+        let mut encoded = Cbb::with_capacity(encoded_len)
+            .map_err(|error| SctListError(SctListErrorKind::Storage(error)))?;
+        {
+            let mut handle = encoded.handle();
+            handle
+                .add_bytes(&(encoded_scts_len as u16).to_be_bytes())
+                .map_err(|_| SctListError(SctListErrorKind::Storage(ErrorStack::get())))?;
 
-        for sct in scts {
-            let sct = sct.as_ref();
-            encoded.extend_from_slice(&(sct.len() as u16).to_be_bytes());
-            encoded.extend_from_slice(sct);
+            for sct in scts {
+                let sct = sct.as_ref();
+                handle
+                    .add_bytes(&(sct.len() as u16).to_be_bytes())
+                    .and_then(|()| handle.add_bytes(sct))
+                    .map_err(|_| SctListError(SctListErrorKind::Storage(ErrorStack::get())))?;
+            }
         }
 
-        Ok(Self(encoded.into_boxed_slice()))
+        encoded
+            .finish()
+            .map(|buffer| Self(buffer.freeze()))
+            .map_err(|()| {
+                SctListError(SctListErrorKind::Storage(ErrorStack::internal_error_str(
+                    "encoded SCT list did not fill its buffer",
+                )))
+            })
     }
 }
 
@@ -150,10 +167,9 @@ impl<'a> SctList<&'a [u8]> {
         Self(bytes)
     }
 
-    /// Copies this list into an owned list.
-    #[must_use]
-    pub fn to_owned(&self) -> OwnedSctList {
-        SctList(self.0.into())
+    /// Copies this list into a buffered list.
+    pub fn to_buffered(&self) -> Result<BufferedSctList, ErrorStack> {
+        CryptoBuffer::copy_from_slice(self.0).map(SctList)
     }
 }
 
@@ -246,6 +262,7 @@ pub struct SctListError(SctListErrorKind);
 
 #[derive(Debug)]
 enum SctListErrorKind {
+    Storage(ErrorStack),
     EmptyList,
     EmptySct {
         index: usize,
@@ -278,7 +295,10 @@ enum SctListErrorKind {
 
 impl fmt::Display for SctListError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.0 {
+        match &self.0 {
+            SctListErrorKind::Storage(_) => {
+                f.write_str("failed to store the signed certificate timestamp list")
+            }
             SctListErrorKind::EmptyList => {
                 f.write_str("signed certificate timestamp list must contain at least one SCT")
             }
@@ -322,7 +342,14 @@ impl fmt::Display for SctListError {
     }
 }
 
-impl std::error::Error for SctListError {}
+impl std::error::Error for SctListError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match &self.0 {
+            SctListErrorKind::Storage(error) => Some(error),
+            _ => None,
+        }
+    }
+}
 
 impl SslContextBuilder {
     /// Sets the signed certificate timestamp list to be returned to clients that request it.
@@ -334,8 +361,9 @@ impl SslContextBuilder {
         self.set_signed_cert_timestamp_list_bytes(list.as_bytes())
     }
 
-    /// Sets a serialized signed certificate timestamp list to be returned to clients that request
-    /// it.
+    /// Sets a serialized signed certificate timestamp list to be returned to requesting clients.
+    ///
+    /// BoringSSL copies the bytes.
     #[corresponds(SSL_CTX_set_signed_cert_timestamp_list)]
     pub fn set_signed_cert_timestamp_list_bytes(&mut self, list: &[u8]) -> Result<(), ErrorStack> {
         unsafe {
@@ -429,6 +457,8 @@ impl SslRef {
     }
 
     /// Sets a serialized signed certificate timestamp list to be returned to the client.
+    ///
+    /// BoringSSL copies the bytes.
     #[corresponds(SSL_set_signed_cert_timestamp_list)]
     pub fn set_signed_cert_timestamp_list_bytes(&mut self, list: &[u8]) -> Result<(), ErrorStack> {
         unsafe {

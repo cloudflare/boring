@@ -17,7 +17,7 @@
 use std::fmt;
 use std::mem::MaybeUninit;
 
-use crate::cbb::FixedCbb;
+use crate::cbb::marshal_into;
 use crate::cvt;
 use crate::error::ErrorStack;
 use crate::ffi;
@@ -384,38 +384,30 @@ impl MlDsaPublicKey {
         unsafe {
             ffi::init();
             let public_key_bytes = self.algorithm().public_key_bytes();
-            let mut bytes = Vec::with_capacity(public_key_bytes);
-            let written = {
-                let mut builder =
-                    FixedCbb::new(&mut bytes.spare_capacity_mut()[..public_key_bytes]);
-                let mut cbb = builder.cbb();
-                match &self.inner {
-                    PublicKeyInner::MlDsa44(key) => {
-                        cvt(ffi::MLDSA44_marshal_public_key(
-                            cbb.as_mut_ptr(),
-                            key.as_ref(),
-                        ))?;
-                    }
-                    PublicKeyInner::MlDsa65(key) => {
-                        cvt(ffi::MLDSA65_marshal_public_key(
-                            cbb.as_mut_ptr(),
-                            key.as_ref(),
-                        ))?;
-                    }
-                    PublicKeyInner::MlDsa87(key) => {
-                        cvt(ffi::MLDSA87_marshal_public_key(
-                            cbb.as_mut_ptr(),
-                            key.as_ref(),
-                        ))?;
-                    }
-                }
-                cbb.len()
-            };
-            debug_assert_eq!(written, public_key_bytes);
-            // SAFETY: successful marshalling initialized `written` bytes in
-            // the fixed CBB backed by the vector's spare capacity.
-            bytes.set_len(written);
-            Ok(bytes)
+            let mut bytes = Box::<[u8]>::new_uninit_slice(public_key_bytes);
+            // SAFETY: each key pointer is valid for its matching marshalling
+            // function, which initializes the fixed-size public key on success.
+            match &self.inner {
+                PublicKeyInner::MlDsa44(key) => marshal_into(
+                    bytes.as_mut(),
+                    ffi::MLDSA44_marshal_public_key,
+                    key.as_ref(),
+                )?,
+                PublicKeyInner::MlDsa65(key) => marshal_into(
+                    bytes.as_mut(),
+                    ffi::MLDSA65_marshal_public_key,
+                    key.as_ref(),
+                )?,
+                PublicKeyInner::MlDsa87(key) => marshal_into(
+                    bytes.as_mut(),
+                    ffi::MLDSA87_marshal_public_key,
+                    key.as_ref(),
+                )?,
+            }
+            // SAFETY: `marshal_into` verifies that successful marshalling filled
+            // the buffer, and its contract requires all output bytes to be
+            // initialized.
+            Ok(bytes.assume_init().into_vec())
         }
     }
 
