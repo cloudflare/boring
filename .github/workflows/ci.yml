@@ -252,9 +252,6 @@ jobs:
           custom_env:
             CC: gcc
             CXX: g++
-            C_INCLUDE_PATH: "C:\\msys64\\usr\\include"
-            CPLUS_INCLUDE_PATH: "C:\\msys64\\usr\\include"
-            LIBRARY_PATH: "C:\\msys64\\usr\\lib"
             RUSTC_BOOTSTRAP: 1 # for -Z checksum-freshness
           # CI's Windows doesn't have required root certs
           extra_test_args: --workspace --exclude tokio-boring --exclude hyper-boring -Z checksum-freshness
@@ -353,6 +350,32 @@ jobs:
     - name: Set LIBCLANG_PATH
       if: startsWith(matrix.os, 'windows')
       run: echo "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV
+    - name: Verify MinGW toolchain
+      if: matrix.thing == 'x86_64-mingw'
+      shell: bash
+      run: |
+        type -a gcc
+        type -a g++
+        type -a x86_64-w64-mingw32-gcc
+        gcc_target=$(gcc -dumpmachine)
+        gcc_root=$(cygpath -m "$(dirname "$(dirname "$(command -v gcc)")")")
+        printf '%s\n' "$gcc_target"
+        gcc -print-file-name=crt2.o
+
+        printf '#include <_mingw.h>\n' |
+          clang --target=x86_64-pc-windows-gnu -fsyntax-only -x c -
+
+        clang_search=$(
+          printf '' |
+            clang --target=x86_64-pc-windows-gnu -E -x c - -v 2>&1
+        )
+        printf '%s\n' "$clang_search"
+        printf '%s\n' "$clang_search" |
+          tr -d '\r' |
+          sed -n '/^#include <\.\.\.> search starts here:$/,/^End of search list\.$/p' |
+          tr "\\\\" '/' |
+          sed 's/^[[:space:]]*//' |
+          grep -Fix -- "$gcc_root/$gcc_target/include"
     - name: Set Android Linker path
       if: endsWith(matrix.thing, '-android')
       run: echo "CARGO_TARGET_$(echo ${{ matrix.target }} | tr \\-a-z _A-Z)_LINKER=$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/$(echo ${{ matrix.target }} | sed s/armv7/armv7a/)21-clang++" >> "$GITHUB_ENV"
@@ -375,7 +398,7 @@ jobs:
       id: test-cache-restore
       with:
         path: .cache/build-dir
-        key: wintest-${{ matrix.target }}-${{ hashFiles('Cargo.lock', 'boring-sys/build/**/*.rs') }}
+        key: wintest-v2-${{ matrix.target }}-${{ hashFiles('Cargo.lock', 'boring-sys/build/**/*.rs') }}
     - name: Build tests
       # We `build` because we want the linker to verify we are cross-compiling correctly for check-only targets.
       run: cargo build -vv --target ${{ matrix.target }} --tests ${{ matrix.extra_test_args }}
