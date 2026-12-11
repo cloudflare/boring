@@ -96,14 +96,11 @@ impl SctList<CryptoBuffer> {
             }
         }
 
-        encoded
-            .finish()
-            .map(|buffer| Self(buffer.freeze()))
-            .map_err(|()| {
-                SctListError(SctListErrorKind::Storage(ErrorStack::internal_error_str(
-                    "encoded SCT list did not fill its buffer",
-                )))
-            })
+        encoded.finish_crypto_buffer().map(Self).map_err(|()| {
+            SctListError(SctListErrorKind::Storage(ErrorStack::internal_error_str(
+                "encoded SCT list did not fill its buffer",
+            )))
+        })
     }
 }
 

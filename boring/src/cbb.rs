@@ -122,9 +122,7 @@ impl<'a> Cbb<&'a mut [MaybeUninit<u8>]> {
 
 impl Cbb<CryptoBufferMut> {
     pub(crate) fn with_capacity(capacity: usize) -> Result<Self, ErrorStack> {
-        // SAFETY: the uninitialized buffer is immediately retained by the CBB
-        // and can only be recovered after `finish` verifies complete output.
-        let mut storage = unsafe { CryptoBufferMut::with_capacity(capacity)? };
+        let mut storage = CryptoBufferMut::try_new_uninit(capacity)?;
         // SAFETY: `storage` owns the stable allocation borrowed by the CBB.
         let raw = unsafe { init_fixed(storage.as_mut()) };
         Ok(Self {
@@ -157,6 +155,14 @@ impl<T: AsMut<[MaybeUninit<u8>]>> Cbb<T> {
         }
 
         Ok(self.storage)
+    }
+}
+
+impl Cbb<CryptoBufferMut> {
+    pub(crate) fn finish_crypto_buffer(self) -> Result<CryptoBuffer, ()> {
+        let buf = self.finish()?;
+        // SAFETY: finish ensured it's initialized
+        Ok(unsafe { buf.assume_init() })
     }
 }
 
