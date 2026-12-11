@@ -25,11 +25,7 @@ pub(crate) struct CryptoBufferMut(CryptoBuffer);
 
 impl CryptoBufferMut {
     /// Allocates an uninitialized buffer.
-    ///
-    /// # Safety
-    ///
-    /// The buffer must not be frozen until every byte has been initialized.
-    pub(crate) unsafe fn with_capacity(capacity: usize) -> Result<Self, ErrorStack> {
+    pub(crate) fn try_new_uninit(capacity: usize) -> Result<Self, ErrorStack> {
         let mut data = ptr::null_mut();
         let buffer = unsafe { cvt_p(ffi::CRYPTO_BUFFER_alloc(&mut data, capacity))? };
         debug_assert_eq!(data.cast_const(), unsafe {
@@ -38,12 +34,16 @@ impl CryptoBufferMut {
         Ok(Self(unsafe { CryptoBuffer::from_ptr(buffer) }))
     }
 
-    /// Returns the initialized immutable buffer.
+    /// Returns the immutable buffer, assuming it's been initialized.
     ///
     /// Callers must only freeze storage returned by a successful [`Cbb::finish`].
     ///
     /// [`Cbb::finish`]: crate::cbb::Cbb::finish
-    pub(crate) fn freeze(self) -> CryptoBuffer {
+    ///
+    /// # Safety
+    ///
+    /// The buffer must not be frozen until every byte has been initialized.
+    pub(crate) unsafe fn assume_init(self) -> CryptoBuffer {
         self.0
     }
 }
@@ -137,7 +137,7 @@ mod tests {
         let mut cbb = Cbb::with_capacity(4).unwrap();
         cbb.handle().write_all(b"te").unwrap();
         cbb.handle().write_all(b"st").unwrap();
-        let buffer = cbb.finish().unwrap().freeze();
+        let buffer = cbb.finish_crypto_buffer().unwrap();
         let cloned = buffer.clone();
         drop(buffer);
         assert_eq!(cloned.as_bytes(), b"test");
@@ -147,7 +147,7 @@ mod tests {
     fn writer_supports_empty_buffer() {
         let mut cbb = Cbb::with_capacity(0).unwrap();
         assert_eq!(cbb.handle().write(&[]).unwrap(), 0);
-        let buffer = cbb.finish().unwrap().freeze();
+        let buffer = cbb.finish_crypto_buffer().unwrap();
         assert!(buffer.as_bytes().is_empty());
     }
 }

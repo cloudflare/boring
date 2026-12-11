@@ -701,7 +701,7 @@ where
         return 0;
     }
 
-    let Ok(crypto_buffer) = decompression_buffer.finish().map(|buffer| buffer.freeze()) else {
+    let Ok(crypto_buffer) = decompression_buffer.finish_crypto_buffer() else {
         return 0;
     };
 
