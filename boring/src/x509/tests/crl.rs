@@ -10,7 +10,9 @@ use crate::stack::Stack;
 use crate::x509::crl::{X509Crl, X509CrlBuilder, X509Revoked, X509RevokedBuilder};
 use crate::x509::store::{X509Store, X509StoreBuilder};
 use crate::x509::verify::X509VerifyFlags;
-use crate::x509::{X509Extension, X509NameRef, X509StoreContext, X509VerifyError, X509};
+use crate::x509::{
+    X509Extension, X509ExtensionRef, X509NameRef, X509StoreContext, X509VerifyError, X509,
+};
 use crate::{cvt, cvt_nz, cvt_p, ffi};
 
 const ROOT_CA: &[u8] = include_bytes!("../../../test/root-ca.pem");
@@ -32,7 +34,7 @@ fn build_crl(
     signer: &PKeyRef<Private>,
     revoked: Option<X509Revoked>,
 ) -> X509Crl {
-    build_crl_at(issuer, signer, -86_400, revoked)
+    build_crl_at(issuer, signer, -86_400, revoked, None)
 }
 
 fn build_crl_at(
@@ -40,16 +42,20 @@ fn build_crl_at(
     signer: &PKeyRef<Private>,
     last_update: ffi::time_t,
     revoked: Option<X509Revoked>,
+    extension: Option<&X509ExtensionRef>,
 ) -> X509Crl {
     let mut builder = X509CrlBuilder::new().unwrap();
     builder.set_version(1).unwrap();
     builder.set_issuer_name(issuer).unwrap();
     builder.set_last_update(&crl_time(last_update)).unwrap();
     builder.set_next_update(&crl_time(86_400)).unwrap();
+    if let Some(extension) = extension {
+        builder.append_extension2(extension).unwrap();
+    }
     if let Some(revoked) = revoked {
         builder.add_revoked(revoked).unwrap();
     }
-    builder.sign(signer, MessageDigest::sha256()).unwrap()
+    builder.signed(signer, MessageDigest::sha256()).unwrap()
 }
 
 fn build_unsorted_crl_der(issuer: &X509NameRef, signer: &PKeyRef<Private>) -> Vec<u8> {
@@ -112,20 +118,20 @@ fn revoked_builder_and_crl_round_trip() {
     let revocation_date = crl_time(-43_200);
     let extension = X509Extension::new(None, None, "1.2.3.4", "DER:01:01:FF").unwrap();
 
-    let mut revoked = X509RevokedBuilder::new(cert.serial_number(), &revocation_date).unwrap();
+    let mut revoked =
+        X509RevokedBuilder::new_with_serial_number(cert.serial_number(), &revocation_date).unwrap();
     revoked.append_extension(&extension).unwrap();
     let revoked = revoked.build();
-    let revoked_clone = revoked.clone();
+    let revoked_clone = revoked.to_owned().unwrap();
     assert_eq!(revoked_clone.extensions().unwrap().len(), 1);
 
-    let mut builder = X509Crl::builder().unwrap();
-    builder.set_version(1).unwrap();
-    builder.set_issuer_name(root.subject_name()).unwrap();
-    builder.set_last_update(&crl_time(-86_400)).unwrap();
-    builder.set_next_update(&crl_time(86_400)).unwrap();
-    builder.add_revoked(revoked_clone).unwrap();
-    builder.append_extension(&extension).unwrap();
-    let crl = builder.sign(&root_key, MessageDigest::sha256()).unwrap();
+    let crl = build_crl_at(
+        root.subject_name(),
+        &root_key,
+        -86_400,
+        Some(revoked_clone),
+        Some(&extension),
+    );
 
     assert_eq!(crl.version(), 1);
     assert_eq!(crl.extensions().unwrap().len(), 1);
@@ -200,9 +206,9 @@ fn verifies_certificates_with_store_crls() {
 fn store_uses_newest_builder_crl() {
     let cert = X509::from_pem(super::TEST_CERT).unwrap();
     let (root, root_key) = root_ca();
-    let older_crl = build_crl_at(root.subject_name(), &root_key, -86_400, None);
+    let older_crl = build_crl_at(root.subject_name(), &root_key, -86_400, None, None);
     let revoked = X509Revoked::new(cert.serial_number(), &crl_time(-43_200)).unwrap();
-    let newer_crl = build_crl_at(root.subject_name(), &root_key, -43_200, Some(revoked));
+    let newer_crl = build_crl_at(root.subject_name(), &root_key, -43_200, Some(revoked), None);
 
     let mut builder = X509StoreBuilder::new().unwrap();
     builder.add_cert(&root).unwrap();

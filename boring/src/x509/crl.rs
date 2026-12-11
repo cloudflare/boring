@@ -23,7 +23,6 @@ use crate::{cvt, cvt_n, cvt_nz, cvt_p};
 foreign_type_and_impl_send_sync! {
     type CType = ffi::X509_REVOKED;
     fn drop = ffi::X509_REVOKED_free;
-    fn clone = ffi::X509_REVOKED_dup;
 
     /// Information about a revoked certificate.
     pub struct X509Revoked;
@@ -76,6 +75,12 @@ impl X509RevokedRef {
                 self.as_ptr(),
             ))
         }
+    }
+
+    /// Deep clone
+    #[corresponds(X509_REVOKED_dup)]
+    pub fn to_owned(&self) -> Result<X509Revoked, ErrorStack> {
+        unsafe { cvt_p(ffi::X509_REVOKED_dup(self.as_ptr())).map(|ptr| X509Revoked::from_ptr(ptr)) }
     }
 }
 
