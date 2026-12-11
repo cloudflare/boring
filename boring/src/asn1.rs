@@ -523,10 +523,18 @@ impl fmt::Debug for Asn1StringRef {
     }
 }
 
+unsafe fn asn1_integer_checked_dup(int: *const ffi::ASN1_INTEGER) -> *mut ffi::ASN1_INTEGER {
+    unsafe {
+        let ptr = ffi::ASN1_INTEGER_dup(int);
+        assert!(!ptr.is_null());
+        ptr
+    }
+}
+
 foreign_type_and_impl_send_sync! {
     type CType = ffi::ASN1_INTEGER;
     fn drop = ffi::ASN1_INTEGER_free;
-    fn clone = ffi::ASN1_INTEGER_dup;
+    fn clone = asn1_integer_checked_dup;
 
     /// Numeric representation
     ///
