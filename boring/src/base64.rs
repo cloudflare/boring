@@ -44,11 +44,15 @@ pub fn decode_block(src: &str) -> Result<Vec<u8>, ErrorStack> {
         return Ok(vec![]);
     }
 
-    assert!(src.len() <= c_int::MAX as usize);
+    if src.len() > c_int::MAX as usize {
+        return Err(ErrorStack::internal_error_str("invalid len"));
+    }
     let src_len = src.len();
 
-    let len = decoded_len(src_len).unwrap();
-    let mut out = Vec::with_capacity(len);
+    let len = decoded_len(src_len).ok_or_else(|| ErrorStack::internal_error_str("invalid len"))?;
+    let mut out = Vec::new();
+    out.try_reserve_exact(len)
+        .map_err(ErrorStack::internal_error)?;
 
     // SAFETY: `decoded_len` ensures space for 3 output bytes
     // for every 4 input characters including padding.
@@ -60,8 +64,11 @@ pub fn decode_block(src: &str) -> Result<Vec<u8>, ErrorStack> {
             out.as_mut_ptr(),
             src.as_ptr(),
             src_len,
-        ))?;
-        out.set_len(out_len as usize);
+        ))? as usize;
+        if out_len > out.capacity() {
+            return Err(ErrorStack::internal_error_str("EVP_DecodeBlock"));
+        }
+        out.set_len(out_len);
     }
 
     if src.ends_with('=') {

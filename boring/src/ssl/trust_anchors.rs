@@ -119,7 +119,10 @@ impl TrustAnchorIdList<Box<[u8]>> {
                 ))?;
         }
 
-        let mut encoded = Vec::with_capacity(encoded_len);
+        let mut encoded = Vec::new();
+        encoded
+            .try_reserve_exact(encoded_len)
+            .map_err(|_| TrustAnchorIdListError(TrustAnchorIdListErrorKind::LengthOverflow))?;
         for id in ids {
             let id = id.as_ref();
             encoded.push(id.len() as u8);
