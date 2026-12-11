@@ -11,6 +11,8 @@ It supports [FIPS-compatible builds of BoringSSL](https://boringssl.googlesource
 as well as [Post-Quantum crypto](https://datatracker.ietf.org/doc/draft-ietf-tls-ecdhe-mlkem/)
 and [Raw Public Key](https://docs.rs/boring/latest/boring/ssl/struct.SslRef.html#method.peer_pubkey) extensions.
 
+By default, crates link to a [pinned BoringSSL version](https://docs.rs/boring/latest/boring/#boringssl-version) from the main branch with some extra patches added on top.
+
 ## Documentation
  - Boring API: <https://docs.rs/boring>
  - tokio TLS adapters: <https://docs.rs/tokio-boring>

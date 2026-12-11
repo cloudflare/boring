@@ -29,6 +29,49 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
+  boringssl-pin:
+    name: BoringSSL pin
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          submodules: 'recursive'
+      - name: Check documented BoringSSL revision
+        shell: bash
+        run: |
+          mapfile -t pin_lines < <(grep -F "](https://github.com/google/boringssl/commit/" boring/src/lib.rs || true)
+          if [[ "${#pin_lines[@]}" -ne 1 ]]; then
+            echo "Expected exactly one documented BoringSSL pin, found ${#pin_lines[@]}" >&2
+            exit 1
+          fi
+          documented_description=$(cut -d "\`" -f 2 <<< "${pin_lines[0]}")
+          documented_revision=$(grep -Eo "[0-9a-f]{40}" <<< "${pin_lines[0]}")
+          submodule_revision=$(git rev-parse HEAD:boring-sys/deps/boringssl)
+          if [[ "$documented_revision" != "$submodule_revision" ]]; then
+            echo "boring documents BoringSSL revision $documented_revision, but the submodule is $submodule_revision" >&2
+            exit 1
+          fi
+          submodule_git() (
+            cd boring-sys/deps/boringssl
+            git "$@"
+          )
+          checked_out_revision=$(submodule_git rev-parse HEAD)
+          if [[ "$checked_out_revision" != "$submodule_revision" ]]; then
+            echo "Checked-out BoringSSL revision $checked_out_revision does not match submodule pin $submodule_revision" >&2
+            exit 1
+          fi
+          actual_description=$(submodule_git describe --tags --match "0.*" --always --abbrev=12 HEAD)
+          if [[ "$documented_description" != "$actual_description" ]]; then
+            echo "boring documents BoringSSL as $documented_description, but git describe reports $actual_description" >&2
+            exit 1
+          fi
+          default_ref=$(submodule_git symbolic-ref refs/remotes/origin/HEAD)
+          if ! submodule_git merge-base --is-ancestor HEAD "$default_ref"; then
+            echo "Pinned BoringSSL revision $submodule_revision is not on ${default_ref#refs/remotes/origin/}" >&2
+            exit 1
+          fi
+
   clippy:
     name: clippy
     runs-on: ubuntu-latest
