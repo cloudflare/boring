@@ -2,13 +2,12 @@ use super::{SslContextBuilder, SslRef};
 use crate::cbb::relative_oid_to_text;
 use crate::error::ErrorStack;
 use crate::util::DebugBytes;
-use crate::{cvt, ffi};
+use crate::{cvt, ffi, try_slice};
 use foreign_types::ForeignTypeRef;
 use openssl_macros::corresponds;
 use std::cell::RefCell;
 use std::fmt;
 use std::ptr;
-use std::slice;
 
 /// A serialized list of trust-anchor IDs.
 #[derive(Clone)]
@@ -373,13 +372,7 @@ impl SslRef {
             let mut len = 0;
             ffi::SSL_get0_peer_available_trust_anchors(self.as_ptr(), &mut data, &mut len);
 
-            if len == 0 {
-                None
-            } else {
-                assert!(!data.is_null());
-                // SAFETY: BoringSSL returned a non-null handshake buffer of this length.
-                Some(slice::from_raw_parts(data, len))
-            }
+            try_slice(data, len).filter(|ids| !ids.is_empty())
         }
     }
 

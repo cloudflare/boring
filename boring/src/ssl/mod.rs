@@ -91,7 +91,6 @@ use crate::ssl::bio::BioMethod;
 use crate::ssl::callbacks::*;
 use crate::ssl::error::InnerError;
 use crate::stack::{Stack, StackRef, Stackable};
-use crate::try_int;
 #[cfg(feature = "credential")]
 use crate::util::ForeignTypeRefExt;
 use crate::x509::store::{X509Store, X509StoreBuilder, X509StoreBuilderRef, X509StoreRef};
@@ -101,6 +100,7 @@ use crate::x509::{
 };
 use crate::{cvt, cvt_0i, cvt_n, cvt_p, init};
 use crate::{ffi, free_data_box};
+use crate::{try_int, try_slice};
 
 pub use self::alpn::{AlpnProtocolList, AlpnProtocolListError, AlpnProtocolListIter};
 pub use self::async_callbacks::{
@@ -1071,8 +1071,7 @@ pub fn select_next_proto<'a>(server: &'a [u8], client: &'a [u8]) -> Option<&'a [
         );
 
         if r == ffi::OPENSSL_NPN_NEGOTIATED {
-            // SAFETY: BoringSSL only negotiates a non-empty protocol from either input.
-            Some(slice::from_raw_parts(out.cast_const(), outlen as usize))
+            try_slice(out.cast_const(), outlen)
         } else {
             None
         }
@@ -2479,7 +2478,6 @@ impl SslContextBuilder {
                 prefs.as_ptr().cast(),
                 prefs.len(),
             ))
-            .map(|_| ())
         }
     }
 
@@ -2498,7 +2496,6 @@ impl SslContextBuilder {
                 self.as_ptr(),
                 curves.as_ptr(),
             ))
-            .map(|_| ())
         }
     }
 
@@ -2507,7 +2504,7 @@ impl SslContextBuilder {
     /// This feature isn't available in the certified version of BoringSSL.
     #[corresponds(SSL_CTX_set_compliance_policy)]
     pub fn set_compliance_policy(&mut self, policy: CompliancePolicy) -> Result<(), ErrorStack> {
-        unsafe { cvt_0i(ffi::SSL_CTX_set_compliance_policy(self.as_ptr(), policy.0)).map(|_| ()) }
+        unsafe { cvt_0i(ffi::SSL_CTX_set_compliance_policy(self.as_ptr(), policy.0)) }
     }
 
     /// Sets the context's info callback.
@@ -2556,7 +2553,6 @@ impl SslContextBuilder {
                 self.as_ptr(),
                 credential.as_ptr(),
             ))
-            .map(|_| ())
         }
     }
 
@@ -2574,7 +2570,6 @@ impl SslContextBuilder {
                 types.as_ptr().cast::<u8>(),
                 types.len(),
             ))
-            .map(|_| ())
         }
     }
 
@@ -2891,12 +2886,7 @@ impl SslContextRef {
             if types_len == 0 {
                 return None;
             }
-
-            // SAFETY: BoringSSL's non-empty certificate-type array has allocated storage.
-            Some(slice::from_raw_parts(
-                types.cast::<CertificateType>(),
-                types_len,
-            ))
+            try_slice(types.cast::<CertificateType>(), types_len)
         }
     }
 }
@@ -2933,8 +2923,7 @@ impl ClientHello<'_> {
             if result == 0 {
                 return None;
             }
-            // SAFETY: the extension points into the non-null ClientHello backing buffer.
-            Some(slice::from_raw_parts(ptr, len))
+            try_slice(ptr, len)
         }
     }
 
@@ -2999,22 +2988,19 @@ impl ClientHello<'_> {
     /// Returns the raw data of the client hello message
     #[must_use]
     pub fn as_bytes(&self) -> &[u8] {
-        // SAFETY: BoringSSL points this at the parsed ClientHello backing buffer.
-        unsafe { slice::from_raw_parts(self.0.client_hello, self.0.client_hello_len) }
+        unsafe { try_slice(self.0.client_hello, self.0.client_hello_len).unwrap_or(&[]) }
     }
 
     /// Returns the client random data
     #[must_use]
     pub fn random(&self) -> &[u8] {
-        // SAFETY: BoringSSL points this at the parsed ClientHello backing buffer.
-        unsafe { slice::from_raw_parts(self.0.random, self.0.random_len) }
+        unsafe { try_slice(self.0.random, self.0.random_len).unwrap_or(&[]) }
     }
 
     /// Returns the raw list of ciphers supported by the client in its Client Hello record.
     #[must_use]
     pub fn ciphers(&self) -> &[u8] {
-        // SAFETY: BoringSSL points this at the parsed ClientHello backing buffer.
-        unsafe { slice::from_raw_parts(self.0.cipher_suites, self.0.cipher_suites_len) }
+        unsafe { try_slice(self.0.cipher_suites, self.0.cipher_suites_len).unwrap_or(&[]) }
     }
 }
 
@@ -3423,12 +3409,7 @@ impl SslSessionRef {
         unsafe {
             let mut len = 0;
             let p = ffi::SSL_SESSION_get_id(self.as_ptr(), &mut len);
-            if len == 0 {
-                &[]
-            } else {
-                // SAFETY: BoringSSL allocates storage for every non-empty session ID.
-                slice::from_raw_parts(p, len as usize)
-            }
+            try_slice(p, len).unwrap_or(&[])
         }
     }
 
@@ -3440,11 +3421,7 @@ impl SslSessionRef {
             let mut ticket = ptr::null();
             let mut len = 0;
             ffi::SSL_SESSION_get0_ticket(self.as_ptr(), &mut ticket, &mut len);
-            if ticket.is_null() || len == 0 {
-                None
-            } else {
-                Some(slice::from_raw_parts(ticket, len))
-            }
+            try_slice(ticket, len).filter(|ticket| !ticket.is_empty())
         }
     }
 
@@ -3455,11 +3432,7 @@ impl SslSessionRef {
         unsafe {
             let mut len = 0;
             let context = ffi::SSL_SESSION_get0_id_context(self.as_ptr(), &mut len);
-            if context.is_null() || len == 0 {
-                &[]
-            } else {
-                slice::from_raw_parts(context, len as usize)
-            }
+            try_slice(context, len).unwrap_or(&[])
         }
     }
 
@@ -3798,7 +3771,7 @@ impl SslRef {
     #[corresponds(SSL_set1_curves_list)]
     pub fn set_curves_list(&mut self, curves: &str) -> Result<(), ErrorStack> {
         let curves = CString::new(curves).map_err(ErrorStack::internal_error)?;
-        unsafe { cvt_0i(ffi::SSL_set1_curves_list(self.as_ptr(), curves.as_ptr())).map(|_| ()) }
+        unsafe { cvt_0i(ffi::SSL_set1_curves_list(self.as_ptr(), curves.as_ptr())) }
     }
 
     /// Sets the signature algorithms used when signing with this connection's private key.
@@ -4075,13 +4048,10 @@ impl SslRef {
     pub fn peer_verify_algorithms(&self) -> Option<&[SslSignatureAlgorithm]> {
         let mut algorithms = ptr::null();
         let len = unsafe { ffi::SSL_get0_peer_verify_algorithms(self.as_ptr(), &mut algorithms) };
-        if len == 0 || algorithms.is_null() {
-            return None;
-        }
 
         // SAFETY: BoringSSL's non-empty peer algorithm array has allocated storage and remains
         // valid while the handshake is paused in the documented callback window.
-        Some(unsafe { slice::from_raw_parts(algorithms.cast(), len) })
+        unsafe { try_slice(algorithms.cast(), len) }.filter(|a| !a.is_empty())
     }
 
     /// Returns the signature algorithm this side used to sign the current TLS handshake,
@@ -4301,13 +4271,7 @@ impl SslRef {
             // Get the negotiated protocol from the SSL instance.
             // `data` will point at a `c_uchar` array; `len` will contain the length of this array.
             ffi::SSL_get0_alpn_selected(self.as_ptr(), &mut data, &mut len);
-
-            if data.is_null() {
-                None
-            } else {
-                // SAFETY: BoringSSL returned a non-null protocol buffer of this length.
-                Some(slice::from_raw_parts(data, len as usize))
-            }
+            try_slice(data, len)
         }
     }
 
@@ -4593,13 +4557,7 @@ impl SslRef {
         unsafe {
             let mut p = ptr::null();
             let len = ffi::SSL_get_tlsext_status_ocsp_resp(self.as_ptr(), &mut p);
-
-            if len == 0 {
-                None
-            } else {
-                // SAFETY: a non-empty OCSP response is backed by a `CRYPTO_BUFFER`.
-                Some(slice::from_raw_parts(p, len))
-            }
+            try_slice(p, len)
         }
     }
 
@@ -4818,7 +4776,6 @@ impl SslRef {
                 ech_config_list.as_ptr(),
                 ech_config_list.len(),
             ))
-            .map(|_| ())
         }
     }
 
@@ -4835,13 +4792,7 @@ impl SslRef {
             let mut data = ptr::null();
             let mut len: usize = 0;
             ffi::SSL_get0_ech_retry_configs(self.as_ptr(), &mut data, &mut len);
-
-            if data.is_null() {
-                None
-            } else {
-                // SAFETY: BoringSSL returned a non-null config buffer of this length.
-                Some(slice::from_raw_parts(data, len))
-            }
+            try_slice(data, len)
         }
     }
 
@@ -4858,13 +4809,7 @@ impl SslRef {
             let mut data: *const c_char = ptr::null();
             let mut len: usize = 0;
             ffi::SSL_get0_ech_name_override(self.as_ptr(), &mut data, &mut len);
-
-            if data.is_null() {
-                None
-            } else {
-                // SAFETY: BoringSSL returned a non-null name buffer of this length.
-                Some(slice::from_raw_parts(data.cast::<u8>(), len))
-            }
+            try_slice(data.cast(), len)
         }
     }
 
@@ -4888,7 +4833,7 @@ impl SslRef {
     /// Sets the compliance policy on `SSL`.
     #[corresponds(SSL_set_compliance_policy)]
     pub fn set_compliance_policy(&mut self, policy: CompliancePolicy) -> Result<(), ErrorStack> {
-        unsafe { cvt_0i(ffi::SSL_set_compliance_policy(self.as_ptr(), policy.0)).map(|_| ()) }
+        unsafe { cvt_0i(ffi::SSL_set_compliance_policy(self.as_ptr(), policy.0)) }
     }
 
     /// Returns the credential selected for the current handshake.
@@ -4911,7 +4856,7 @@ impl SslRef {
     #[corresponds(SSL_add1_credential)]
     #[cfg(feature = "credential")]
     pub fn add_credential(&mut self, credential: &SslCredentialRef) -> Result<(), ErrorStack> {
-        unsafe { cvt_0i(ffi::SSL_add1_credential(self.as_ptr(), credential.as_ptr())).map(|_| ()) }
+        unsafe { cvt_0i(ffi::SSL_add1_credential(self.as_ptr(), credential.as_ptr())) }
     }
 
     /// Returns the public key sent by the other peer, `None` if there is no ongoing handshake.
@@ -4952,7 +4897,6 @@ impl SslRef {
                 types.as_ptr().cast::<u8>(),
                 types.len(),
             ))
-            .map(|_| ())
         }
     }
 
@@ -4976,12 +4920,7 @@ impl SslRef {
             if types_len == 0 {
                 return None;
             }
-
-            // SAFETY: BoringSSL's non-empty certificate-type array has allocated storage.
-            Some(slice::from_raw_parts(
-                types.cast::<CertificateType>(),
-                types_len,
-            ))
+            try_slice(types.cast::<CertificateType>(), types_len)
         }
     }
 
