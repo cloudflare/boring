@@ -39,7 +39,7 @@ impl X509Revoked {
         serial_number: &Asn1IntegerRef,
         revocation_date: &Asn1TimeRef,
     ) -> Result<Self, ErrorStack> {
-        Ok(X509RevokedBuilder::new(serial_number, revocation_date)?.build())
+        Ok(X509RevokedBuilder::new_with_serial_number(serial_number, revocation_date)?.build())
     }
 }
 
@@ -104,23 +104,14 @@ pub struct X509RevokedBuilder(X509Revoked);
 
 impl X509RevokedBuilder {
     /// Creates a builder with the entry's required fields.
-    pub fn new(
+    pub fn new_with_serial_number(
         serial_number: &Asn1IntegerRef,
         revocation_date: &Asn1TimeRef,
     ) -> Result<Self, ErrorStack> {
-        unsafe {
-            ffi::init();
-            let revoked = X509Revoked::from_ptr(cvt_p(ffi::X509_REVOKED_new())?);
-            cvt(ffi::X509_REVOKED_set_serialNumber(
-                revoked.as_ptr(),
-                serial_number.as_ptr(),
-            ))?;
-            cvt(ffi::X509_REVOKED_set_revocationDate(
-                revoked.as_ptr(),
-                revocation_date.as_ptr(),
-            ))?;
-            Ok(Self(revoked))
-        }
+        let mut revoked = Self::new()?;
+        revoked.set_serial_number(serial_number)?;
+        revoked.set_revocation_date(revocation_date)?;
+        Ok(revoked)
     }
 
     /// Appends an extension to the revoked certificate entry.
@@ -141,6 +132,39 @@ impl X509RevokedBuilder {
     #[must_use]
     pub fn build(self) -> X509Revoked {
         self.0
+    }
+
+    /// Creates a new builder.
+    ///
+    /// Use [`Self::new_with_serial_number`].
+    #[corresponds(X509_REVOKED_new)]
+    pub fn new() -> Result<Self, ErrorStack> {
+        unsafe {
+            ffi::init();
+            cvt_p(ffi::X509_REVOKED_new()).map(|revoked| Self(X509Revoked::from_ptr(revoked)))
+        }
+    }
+
+    /// Sets the serial number of the revoked certificate.
+    #[corresponds(X509_REVOKED_set_serialNumber)]
+    pub fn set_serial_number(&mut self, serial: &Asn1IntegerRef) -> Result<(), ErrorStack> {
+        unsafe {
+            cvt(ffi::X509_REVOKED_set_serialNumber(
+                self.0.as_ptr(),
+                serial.as_ptr(),
+            ))
+        }
+    }
+
+    /// Sets the revocation date of the revoked certificate.
+    #[corresponds(X509_REVOKED_set_revocationDate)]
+    pub fn set_revocation_date(&mut self, date: &Asn1TimeRef) -> Result<(), ErrorStack> {
+        unsafe {
+            cvt(ffi::X509_REVOKED_set_revocationDate(
+                self.0.as_ptr(),
+                date.as_ptr(),
+            ))
+        }
     }
 }
 
@@ -229,7 +253,7 @@ impl X509CrlRef {
     /// Returns the CRL's issuer name.
     #[corresponds(X509_CRL_get_issuer)]
     #[must_use]
-    pub fn issuer(&self) -> &X509NameRef {
+    pub fn issuer_name(&self) -> &X509NameRef {
         unsafe {
             X509NameRef::from_const_ptr_opt(ffi::X509_CRL_get_issuer(self.as_ptr()))
                 .expect("CRL issuer name must not be null")
@@ -256,6 +280,12 @@ impl X509CrlRef {
                 ffi::X509_CRL_get_REVOKED(self.as_ptr()),
             ))
         }
+    }
+
+    // openssl-rust compat
+    #[doc(hidden)]
+    pub fn get_revoked(&self) -> Option<&StackRef<X509Revoked>> {
+        self.revoked().ok()?
     }
 
     /// Returns the CRL's signature and signature algorithm.
@@ -336,7 +366,7 @@ impl fmt::Debug for X509CrlRef {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         let mut debug = formatter.debug_struct("X509Crl");
         debug.field("version", &self.version());
-        debug.field("issuer", self.issuer());
+        debug.field("issuer_name", self.issuer_name());
         debug.field("signature_algorithm", &self.signature().1.object());
         if let Some(last_update) = self.last_update() {
             debug.field("last_update", last_update);
@@ -374,7 +404,11 @@ impl X509CrlBuilder {
     ///
     /// CRLs containing extensions must use version 2.
     #[corresponds(X509_CRL_add_ext)]
-    pub fn append_extension(&mut self, extension: &X509ExtensionRef) -> Result<(), ErrorStack> {
+    pub fn append_extension(
+        &mut self,
+        extension: impl AsRef<X509ExtensionRef>,
+    ) -> Result<(), ErrorStack> {
+        let extension = extension.as_ref();
         unsafe {
             cvt(ffi::X509_CRL_add_ext(
                 self.0.as_ptr(),
@@ -384,9 +418,15 @@ impl X509CrlBuilder {
         }
     }
 
+    // openssl-rust compat
+    #[doc(hidden)]
+    pub fn append_extension2(&mut self, extension: &X509ExtensionRef) -> Result<(), ErrorStack> {
+        self.append_extension(extension)
+    }
+
     /// Signs the CRL with a private key.
     #[corresponds(X509_CRL_sign)]
-    pub fn sign<T>(self, key: &PKeyRef<T>, hash: MessageDigest) -> Result<X509Crl, ErrorStack>
+    pub fn signed<T>(self, key: &PKeyRef<T>, hash: MessageDigest) -> Result<X509Crl, ErrorStack>
     where
         T: HasPrivate,
     {

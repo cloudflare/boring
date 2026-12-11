@@ -160,6 +160,44 @@ fn revoked_builder_and_crl_round_trip() {
 }
 
 #[test]
+fn revoked_builder_new_and_setters_round_trip() {
+    let cert = X509::from_pem(super::TEST_CERT).unwrap();
+    let (root, root_key) = root_ca();
+    let revocation_date = crl_time(-43_200);
+    let extension = X509Extension::new(None, None, "1.2.3.4", "DER:01:01:FF").unwrap();
+
+    let mut revoked = X509RevokedBuilder::new().unwrap();
+    revoked.set_serial_number(cert.serial_number()).unwrap();
+    revoked.set_revocation_date(&revocation_date).unwrap();
+    revoked.append_extension(&extension).unwrap();
+    let revoked = revoked.build();
+    assert_eq!(
+        revoked.serial_number().to_bn().unwrap(),
+        cert.serial_number().to_bn().unwrap()
+    );
+    assert!(revoked.revocation_date() == revocation_date);
+    assert_eq!(revoked.extensions().unwrap().len(), 1);
+
+    let crl = build_crl_at(
+        root.subject_name(),
+        &root_key,
+        -86_400,
+        Some(revoked),
+        Some(&extension),
+    );
+
+    assert_eq!(crl.extensions().unwrap().len(), 1);
+    let revoked = crl.get_revoked().unwrap();
+    assert_eq!(revoked.len(), 1);
+    assert_eq!(
+        revoked[0].serial_number().to_bn().unwrap(),
+        cert.serial_number().to_bn().unwrap()
+    );
+    assert!(revoked[0].revocation_date() == revocation_date);
+    assert_eq!(revoked[0].extensions().unwrap().len(), 1);
+}
+
+#[test]
 fn crl_builder_accepts_unsorted_revoked_entries() {
     let (root, root_key) = root_ca();
     let revocation_date = crl_time(-43_200);
@@ -175,7 +213,7 @@ fn crl_builder_accepts_unsorted_revoked_entries() {
             .unwrap();
     }
 
-    let crl = builder.sign(&root_key, MessageDigest::sha256()).unwrap();
+    let crl = builder.signed(&root_key, MessageDigest::sha256()).unwrap();
     let public_key = root.public_key().unwrap();
     assert!(crl.verify(&public_key).unwrap());
     let crl = X509Crl::from_der(&crl.to_der().unwrap()).unwrap();

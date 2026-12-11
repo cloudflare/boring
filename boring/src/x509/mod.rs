@@ -941,6 +941,12 @@ foreign_type_and_impl_send_sync! {
     pub struct X509Extension;
 }
 
+impl AsRef<X509ExtensionRef> for X509ExtensionRef {
+    fn as_ref(&self) -> &X509ExtensionRef {
+        self
+    }
+}
+
 impl Stackable for X509Extension {
     type StackType = ffi::stack_st_X509_EXTENSION;
 }
