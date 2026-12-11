@@ -308,6 +308,7 @@ impl BigNumRef {
     #[corresponds(BN_num_bits)]
     #[must_use]
     pub fn num_bits(&self) -> i32 {
+        // BoringSSL guarantees a `BIGNUM`'s bit count fits in `int` (it caps `width` at `BN_MAX_WORDS`)
         unsafe { ffi::BN_num_bits(self.as_ptr()) as i32 }
     }
 
@@ -736,13 +737,20 @@ impl BigNumRef {
     #[corresponds(BN_bn2bin)]
     #[must_use]
     pub fn to_vec(&self) -> Vec<u8> {
-        let size = self.num_bytes() as usize;
-        let mut v = Vec::with_capacity(size);
-        unsafe {
-            ffi::BN_bn2bin(self.as_ptr(), v.as_mut_ptr());
-            v.set_len(size);
-        }
-        v
+        (|| {
+            let size = usize::try_from(self.num_bytes()).ok()?;
+            let mut v = Vec::new();
+            v.try_reserve_exact(size).ok()?;
+            unsafe {
+                let written = ffi::BN_bn2bin(self.as_ptr(), v.as_mut_ptr());
+                if written != size {
+                    return None;
+                }
+                v.set_len(written);
+            }
+            Some(v)
+        })()
+        .expect("to_vec failed")
     }
 
     /// Returns a big-endian byte vector representation of the absolute value of `self` padded
@@ -767,7 +775,9 @@ impl BigNumRef {
     /// assert_eq!(&bn_vec, &[0, 0, 0x45, 0x43]);
     /// ```
     pub fn to_vec_padded(&self, pad_to: usize) -> Result<Vec<u8>, ErrorStack> {
-        let mut v = Vec::with_capacity(pad_to);
+        let mut v = Vec::new();
+        v.try_reserve_exact(pad_to)
+            .map_err(ErrorStack::internal_error)?;
         unsafe {
             cvt(ffi::BN_bn2bin_padded(v.as_mut_ptr(), pad_to, self.as_ptr()))?;
             v.set_len(pad_to);

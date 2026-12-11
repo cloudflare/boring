@@ -74,7 +74,12 @@ impl AlpnProtocolList<Vec<u8>> {
             }
         }
 
-        let mut encoded = Vec::with_capacity(encoded_len);
+        let mut encoded = Vec::new();
+        encoded.try_reserve_exact(encoded_len).map_err(|_| {
+            AlpnProtocolListError(AlpnProtocolListErrorKind::EncodedListTooLong {
+                len: encoded_len,
+            })
+        })?;
         for protocol in protocols {
             let protocol = protocol.as_ref();
             encoded.push(protocol.len() as u8);
