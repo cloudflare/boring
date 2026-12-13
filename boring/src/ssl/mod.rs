@@ -4914,6 +4914,14 @@ impl SslRef {
         unsafe { cvt_0i(ffi::SSL_add1_credential(self.as_ptr(), credential.as_ptr())).map(|_| ()) }
     }
 
+    /// Removes all credentials configured on this connection, including the legacy certificate
+    /// chain and private key.
+    #[corresponds(SSL_certs_clear)]
+    #[cfg(feature = "credential")]
+    pub fn clear_credentials(&mut self) {
+        unsafe { ffi::SSL_certs_clear(self.as_ptr()) }
+    }
+
     /// Returns the public key sent by the other peer, `None` if there is no ongoing handshake.
     #[corresponds(SSL_get0_peer_pubkey)]
     #[cfg(feature = "rpk")]

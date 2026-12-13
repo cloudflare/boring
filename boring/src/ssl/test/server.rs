@@ -60,6 +60,19 @@ impl Server {
         }
     }
 
+    #[cfg(feature = "credential")]
+    pub fn builder_empty() -> Builder {
+        Builder {
+            ctx: SslContext::builder(SslMethod::tls()).unwrap(),
+            ssl_cb: Box::new(|_| {}),
+            io_cb: Box::new(|_| {}),
+            err_cb: Box::new(|_| {}),
+            should_error: false,
+            expected_connections_count: 1,
+            raw_ssl_new: false,
+        }
+    }
+
     pub fn client(&self) -> ClientBuilder {
         let mut ctx = SslContext::builder(SslMethod::tls()).unwrap();
         ctx.cert_store_mut()

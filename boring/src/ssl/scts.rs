@@ -1,3 +1,5 @@
+#[cfg(feature = "credential")]
+use super::SslCredentialBuilder;
 use super::{SslContextBuilder, SslRef, SslSessionRef};
 use crate::cbb::Cbb;
 use crate::crypto_buffer::CryptoBuffer;
@@ -101,6 +103,13 @@ impl SctList<CryptoBuffer> {
                 "encoded SCT list did not fill its buffer",
             )))
         })
+    }
+
+    /// Wraps a serialized RFC 6962 `SignedCertificateTimestampList` in a [`CryptoBuffer`] after
+    /// validating it.
+    pub fn from_crypto_buffer(buffer: CryptoBuffer) -> Result<Self, SctListError> {
+        BorrowedSctList::from_bytes(buffer.as_bytes())?;
+        Ok(Self(buffer))
     }
 }
 
@@ -463,6 +472,23 @@ impl SslRef {
                 self.as_ptr(),
                 list.as_ptr(),
                 list.len(),
+            ))
+        }
+    }
+}
+
+#[cfg(feature = "credential")]
+impl SslCredentialBuilder {
+    /// Sets the signed certificate timestamp list to be returned to the client.
+    #[corresponds(SSL_CREDENTIAL_set1_signed_cert_timestamp_list)]
+    pub fn set_signed_cert_timestamp_list(
+        &mut self,
+        list: &BufferedSctList,
+    ) -> Result<(), ErrorStack> {
+        unsafe {
+            cvt(ffi::SSL_CREDENTIAL_set1_signed_cert_timestamp_list(
+                self.as_ptr(),
+                list.0.as_ptr().cast_const(),
             ))
         }
     }

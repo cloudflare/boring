@@ -1,13 +1,10 @@
-#[cfg(feature = "rpk")]
-use crate::crypto_buffer::CryptoBuffer;
-#[cfg(feature = "rpk")]
-use crate::cvt_p;
+use crate::crypto_buffer::{CryptoBuffer, CryptoBufferRef};
 use crate::error::ErrorStack;
 use crate::ex_data::Index;
 use crate::pkey::{PKeyRef, Private};
 use crate::ssl::callbacks;
 use crate::ssl::{PrivateKeyMethod, SslRef, SslSignatureAlgorithm};
-use crate::{cvt_0i, cvt_n};
+use crate::{cvt, cvt_0i, cvt_n, cvt_p};
 use crate::{ffi, free_data_box};
 use foreign_types::{ForeignType, ForeignTypeRef};
 use openssl_macros::corresponds;
@@ -36,6 +33,16 @@ unsafe fn clone_ssl_credential(credential: *mut ffi::SSL_CREDENTIAL) -> *mut ffi
 }
 
 impl SslCredential {
+    /// Creates an empty X.509 credential.
+    #[corresponds(SSL_CREDENTIAL_new_x509)]
+    pub fn new_x509() -> Result<SslCredentialBuilder, ErrorStack> {
+        unsafe {
+            Ok(SslCredentialBuilder(Self::from_ptr(cvt_p(
+                ffi::SSL_CREDENTIAL_new_x509(),
+            )?)))
+        }
+    }
+
     /// Create a credential suitable for a handshake using a raw public key.
     #[corresponds(SSL_CREDENTIAL_new_raw_public_key_empty)]
     #[cfg(feature = "rpk")]
@@ -80,6 +87,13 @@ impl SslCredential {
 }
 
 impl SslCredentialRef {
+    /// Returns whether this credential has all required properties configured.
+    #[corresponds(SSL_CREDENTIAL_is_complete)]
+    #[must_use]
+    pub fn is_complete(&self) -> bool {
+        unsafe { ffi::SSL_CREDENTIAL_is_complete(self.as_ptr()) != 0 }
+    }
+
     /// Returns a reference to the extra data at the specified index.
     #[corresponds(SSL_CREDENTIAL_get_ex_data)]
     #[must_use]
@@ -134,6 +148,17 @@ impl SslCredentialRef {
 pub struct SslCredentialBuilder(SslCredential);
 
 impl SslCredentialBuilder {
+    pub(crate) fn as_ptr(&self) -> *mut ffi::SSL_CREDENTIAL {
+        self.0.as_ptr()
+    }
+
+    /// Returns whether this credential has all required properties configured.
+    #[corresponds(SSL_CREDENTIAL_is_complete)]
+    #[must_use]
+    pub fn is_complete(&self) -> bool {
+        self.0.is_complete()
+    }
+
     /// Sets or overwrites the extra data at the specified index.
     ///
     /// This can be used to provide data to callbacks registered with the context. Use the
@@ -215,6 +240,44 @@ impl SslCredentialBuilder {
         }
     }
 
+    /// Sets the credential's certificate chain, starting with the leaf certificate.
+    #[corresponds(SSL_CREDENTIAL_set1_cert_chain)]
+    pub fn set_cert_chain(&mut self, certs: &[CryptoBuffer]) -> Result<(), ErrorStack> {
+        // SAFETY: `CryptoBuffer` is `#[repr(transparent)]` over `NonNull<ffi::CRYPTO_BUFFER>`,
+        // so `&[CryptoBuffer]` has the same layout as `CRYPTO_BUFFER *const *`.
+        unsafe {
+            cvt(ffi::SSL_CREDENTIAL_set1_cert_chain(
+                self.0.as_ptr(),
+                certs.as_ptr().cast(),
+                certs.len(),
+            ))
+        }
+    }
+
+    /// Sets or clears the credential's stapled OCSP response.
+    #[corresponds(SSL_CREDENTIAL_set1_ocsp_response)]
+    pub fn set_ocsp_response(&mut self, ocsp: Option<&CryptoBufferRef>) -> Result<(), ErrorStack> {
+        let ocsp_ptr = ocsp.map_or(ptr::null(), |buffer| buffer.as_ptr().cast_const());
+        unsafe {
+            cvt(ffi::SSL_CREDENTIAL_set1_ocsp_response(
+                self.0.as_ptr(),
+                ocsp_ptr,
+            ))
+        }
+    }
+
+    /// Sets the credential's session ID context to partition session resumption.
+    #[corresponds(SSL_CREDENTIAL_set1_session_id_context)]
+    pub fn set_session_id_context(&mut self, sid_ctx: &[u8]) -> Result<(), ErrorStack> {
+        unsafe {
+            cvt(ffi::SSL_CREDENTIAL_set1_session_id_context(
+                self.0.as_ptr(),
+                sid_ctx.as_ptr(),
+                sid_ctx.len(),
+            ))
+        }
+    }
+
     /// Sets the SPKI of the raw public key credential.
     ///
     /// If `spki` is `None`, the SPKI is extracted from the credential's private key.
@@ -237,12 +300,18 @@ unsafe fn get_new_ssl_credential_idx(f: ffi::CRYPTO_EX_free) -> c_int {
     ffi::SSL_CREDENTIAL_get_ex_new_index(0, ptr::null_mut(), ptr::null_mut(), None, f)
 }
 
-#[cfg(all(test, feature = "rpk"))]
+#[cfg(test)]
 mod tests {
     use super::*;
+    use crate::crypto_buffer::CryptoBuffer;
     use crate::ec::{EcGroup, EcKey};
     use crate::nid::Nid;
     use crate::pkey::PKey;
+    use crate::ssl::{BorrowedSctList, BufferedSctList};
+    use crate::x509::X509;
+
+    static TEST_CERT_PEM: &[u8] = include_bytes!("test/cert.pem");
+    static TEST_KEY_PEM: &[u8] = include_bytes!("../../test/key.pem");
 
     fn generate_key() -> PKey<Private> {
         let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
@@ -250,10 +319,88 @@ mod tests {
         PKey::from_ec_key(ec_key).unwrap()
     }
 
+    fn test_leaf_der() -> CryptoBuffer {
+        let cert = X509::from_pem(TEST_CERT_PEM).unwrap();
+        CryptoBuffer::copy_from_slice(&cert.to_der().unwrap()).unwrap()
+    }
+
+    fn test_private_key() -> PKey<Private> {
+        PKey::private_key_from_pem(TEST_KEY_PEM).unwrap()
+    }
+
+    #[cfg(feature = "rpk")]
     fn spki_from_pkey(pkey: &PKey<Private>) -> Vec<u8> {
         pkey.public_key_to_der().unwrap()
     }
 
+    #[test]
+    fn x509_builder_completeness() {
+        let leaf = test_leaf_der();
+        let key = test_private_key();
+
+        let mut builder = SslCredential::new_x509().unwrap();
+        assert!(!builder.is_complete());
+
+        builder.set_cert_chain(&[leaf]).unwrap();
+        assert!(!builder.is_complete());
+
+        builder.set_private_key(&key).unwrap();
+        assert!(builder.is_complete());
+
+        let credential = builder.build();
+        assert!(credential.is_complete());
+    }
+
+    #[test]
+    fn x509_set_cert_chain_rejects_empty_invalid_and_mismatched_key() {
+        let leaf = test_leaf_der();
+        let invalid = CryptoBuffer::copy_from_slice(b"not a der cert").unwrap();
+        let wrong_key = generate_key();
+
+        let mut builder = SslCredential::new_x509().unwrap();
+        assert!(builder.set_cert_chain(&[]).is_err());
+        assert!(builder.set_cert_chain(&[invalid]).is_err());
+
+        builder.set_private_key(&wrong_key).unwrap();
+        assert!(builder.set_cert_chain(&[leaf]).is_err());
+    }
+
+    #[test]
+    fn x509_ocsp_sct_and_session_id_context() {
+        let ocsp = CryptoBuffer::copy_from_slice(b"mock-ocsp").unwrap();
+        let valid_scts = BufferedSctList::new(&[b"sct-1".as_slice()]).unwrap();
+        let invalid_scts = BorrowedSctList::from_bytes_unchecked(&[0, 0])
+            .to_buffered()
+            .unwrap();
+
+        let mut builder = SslCredential::new_x509().unwrap();
+        builder.set_ocsp_response(Some(&ocsp)).unwrap();
+        builder.set_ocsp_response(None).unwrap();
+        builder.set_signed_cert_timestamp_list(&valid_scts).unwrap();
+        assert!(builder
+            .set_signed_cert_timestamp_list(&invalid_scts)
+            .is_err());
+
+        builder.set_session_id_context(b"ctx-1").unwrap();
+        builder.set_session_id_context(&[]).unwrap();
+        assert!(builder.set_session_id_context(&[b'x'; 33]).is_err());
+    }
+
+    #[cfg(feature = "rpk")]
+    #[test]
+    fn rpk_rejects_x509_setters() {
+        let leaf = test_leaf_der();
+        let ocsp = CryptoBuffer::copy_from_slice(b"mock-ocsp").unwrap();
+        let scts = BufferedSctList::new(&[b"sct-1".as_slice()]).unwrap();
+
+        let mut builder = SslCredential::new_raw_public_key().unwrap();
+        assert!(builder.set_cert_chain(&[leaf]).is_err());
+        assert!(builder.set_ocsp_response(Some(&ocsp)).is_err());
+        assert!(builder.set_ocsp_response(None).is_err());
+        assert!(builder.set_signed_cert_timestamp_list(&scts).is_err());
+    }
+
+    #[cfg(feature = "rpk")]
     #[test]
     fn set_spki_bytes_none_derives_from_private_key() {
         let key = generate_key();
@@ -265,6 +412,7 @@ mod tests {
         cred.set_spki_bytes(None).unwrap();
     }
 
+    #[cfg(feature = "rpk")]
     #[test]
     fn set_signing_algorithm_prefs() {
         let key = generate_key();
@@ -274,6 +422,7 @@ mod tests {
             .unwrap();
     }
 
+    #[cfg(feature = "rpk")]
     #[test]
     fn set_spki_bytes_none_without_private_key_fails() {
         let mut cred = SslCredential::new_raw_public_key().unwrap();
@@ -282,6 +431,7 @@ mod tests {
         assert!(!err.errors().is_empty());
     }
 
+    #[cfg(feature = "rpk")]
     #[test]
     fn set_spki_bytes_some_matching_private_key_succeeds() {
         let key = generate_key();
@@ -292,6 +442,7 @@ mod tests {
         cred.set_spki_bytes(Some(&spki)).unwrap();
     }
 
+    #[cfg(feature = "rpk")]
     #[test]
     fn set_spki_bytes_some_mismatched_private_key_fails() {
         let key = generate_key();

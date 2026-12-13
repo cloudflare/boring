@@ -1,4 +1,5 @@
 use super::server::Server;
+use crate::crypto_buffer::CryptoBuffer;
 use crate::ssl::{BorrowedSctList, BufferedSctList, Ssl, SslContext, SslMethod};
 
 #[test]
@@ -251,5 +252,37 @@ fn signed_cert_timestamp_list_rejects_oversized_payload() {
     assert_eq!(
         error.to_string(),
         "encoded SCT payload is 65536 bytes, exceeding the maximum of 65535 bytes"
+    );
+}
+
+#[test]
+fn signed_cert_timestamp_list_from_crypto_buffer_reuses_buffer() {
+    let expected = BufferedSctList::new(&[vec![1, 2], vec![3]]).unwrap();
+    let buffer = CryptoBuffer::copy_from_slice(expected.as_bytes()).unwrap();
+    let buffer_ptr = buffer.as_bytes().as_ptr();
+
+    let list = BufferedSctList::from_crypto_buffer(buffer).unwrap();
+    assert_eq!(list.as_bytes().as_ptr(), buffer_ptr);
+    assert_eq!(list.as_bytes(), expected.as_bytes());
+    assert_eq!(
+        list.iter().collect::<Vec<_>>(),
+        vec![[1, 2].as_slice(), [3].as_slice()]
+    );
+}
+
+#[test]
+fn signed_cert_timestamp_list_from_crypto_buffer_rejects_malformed() {
+    let empty = CryptoBuffer::copy_from_slice(&[0, 0]).unwrap();
+    let error = BufferedSctList::from_crypto_buffer(empty).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "signed certificate timestamp list must contain at least one SCT"
+    );
+
+    let truncated = CryptoBuffer::copy_from_slice(&[0, 3, 0, 2, 1]).unwrap();
+    let error = BufferedSctList::from_crypto_buffer(truncated).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "SCT at index 0 declares length 2, but remaining data length is 1"
     );
 }
