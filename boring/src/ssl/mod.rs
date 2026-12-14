@@ -2764,8 +2764,7 @@ impl SslContextRef {
     #[corresponds(SSL_CTX_set_ex_data)]
     unsafe fn set_ex_data<T>(&mut self, index: Index<SslContext, T>, data: T) {
         unsafe {
-            let data = Box::into_raw(Box::new(data));
-            ffi::SSL_CTX_set_ex_data(self.as_ptr(), index.as_raw(), data.cast());
+            crate::ex_data::set_boxed(self, ffi::SSL_CTX_set_ex_data, index, data);
         }
     }
 
@@ -4638,8 +4637,7 @@ impl SslRef {
         }
 
         unsafe {
-            let data = Box::into_raw(Box::new(data));
-            ffi::SSL_set_ex_data(self.as_ptr(), index.as_raw(), data.cast());
+            crate::ex_data::set_boxed(self, ffi::SSL_set_ex_data, index, data);
         }
     }
 

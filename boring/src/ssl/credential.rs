@@ -13,7 +13,7 @@ use foreign_types::{ForeignType, ForeignTypeRef};
 use openssl_macros::corresponds;
 use std::any::TypeId;
 use std::collections::HashMap;
-use std::ffi::{c_int, c_void};
+use std::ffi::c_int;
 use std::mem;
 use std::ptr;
 use std::sync::{LazyLock, Mutex};
@@ -122,8 +122,7 @@ impl SslCredentialRef {
         }
 
         unsafe {
-            let data = Box::into_raw(Box::new(data)).cast::<c_void>();
-            ffi::SSL_CREDENTIAL_set_ex_data(self.as_ptr(), index.as_raw(), data);
+            crate::ex_data::set_boxed(self, ffi::SSL_CREDENTIAL_set_ex_data, index, data);
         }
 
         None

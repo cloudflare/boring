@@ -137,13 +137,7 @@ impl X509StoreContextRef {
         }
 
         unsafe {
-            let data = Box::new(data);
-
-            ffi::X509_STORE_CTX_set_ex_data(
-                self.as_ptr(),
-                index.as_raw(),
-                Box::into_raw(data).cast(),
-            );
+            crate::ex_data::set_boxed(self, ffi::X509_STORE_CTX_set_ex_data, index, data);
         }
     }
 
