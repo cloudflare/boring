@@ -1,10 +1,10 @@
 use crate::error::ErrorStack;
+use crate::try_slice_mut;
 use foreign_types::{ForeignType, ForeignTypeRef};
 use std::any::Any;
 use std::fmt;
 use std::os::raw::{c_char, c_int, c_void};
 use std::panic::{self, AssertUnwindSafe};
-use std::slice;
 use std::sync::{Mutex, OnceLock};
 
 pub(crate) struct FallibleOnceLock<T> {
@@ -101,8 +101,7 @@ where
         let callback = &mut *cb_state.cast::<CallbackState<F>>();
 
         let result = panic::catch_unwind(AssertUnwindSafe(|| {
-            // SAFETY: BoringSSL passes its non-null `PEM_BUFSIZE` stack buffer.
-            let pass_slice = slice::from_raw_parts_mut(buf.cast::<u8>(), size as usize);
+            let pass_slice = try_slice_mut(buf.cast::<u8>(), size)?;
             callback.cb.take().unwrap()(pass_slice)
         }));
 

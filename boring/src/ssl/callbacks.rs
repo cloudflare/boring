@@ -10,6 +10,7 @@ use super::{
 use crate::cbb::{Cbb, CbbHandle, CbbPoison};
 use crate::error::ErrorStack;
 use crate::ffi;
+use crate::try_slice;
 use crate::x509::{X509StoreContext, X509StoreContextRef};
 use foreign_types::ForeignType;
 use foreign_types::ForeignTypeRef;
@@ -474,8 +475,9 @@ where
     M: PrivateKeyMethod,
     S: PrivateKeyMethodSource,
 {
-    // SAFETY: BoringSSL passes a span backed by the handshake buffer.
-    let input = unsafe { slice::from_raw_parts(in_, in_len) };
+    let Some(input) = (unsafe { try_slice(in_, in_len) }) else {
+        return ffi::ssl_private_key_result_t::ssl_private_key_failure;
+    };
 
     let signature_algorithm = SslSignatureAlgorithm(signature_algorithm);
 
@@ -499,8 +501,9 @@ where
     M: PrivateKeyMethod,
     S: PrivateKeyMethodSource,
 {
-    // SAFETY: BoringSSL passes a span backed by the handshake buffer.
-    let input = unsafe { slice::from_raw_parts(in_, in_len) };
+    let Some(input) = (unsafe { try_slice(in_, in_len) }) else {
+        return ffi::ssl_private_key_result_t::ssl_private_key_failure;
+    };
 
     let callback = |method: &M, ssl: &mut _, output: &mut _| method.decrypt(ssl, input, output);
 
@@ -641,8 +644,9 @@ where
         .ex_data(SslContext::cached_ex_index::<C>())
         .expect("BUG: certificate compression missed");
 
-    // SAFETY: BoringSSL passes a span backed by the certificate message.
-    let input_slice = unsafe { slice::from_raw_parts(input, input_len) };
+    let Some(input_slice) = (unsafe { try_slice(input, input_len) }) else {
+        return 0;
+    };
     // SAFETY: BoringSSL provides a unique CBB for the duration of the callback.
     let Some(out) = (unsafe { out.as_mut() }) else {
         return 0;
@@ -690,8 +694,9 @@ where
         }
     };
 
-    // SAFETY: BoringSSL passes a span backed by the compressed certificate message.
-    let input_slice = unsafe { slice::from_raw_parts(input, input_len) };
+    let Some(input_slice) = (unsafe { try_slice(input, input_len) }) else {
+        return 0;
+    };
 
     let callback_failed = compressor
         .decompress(input_slice, &mut decompression_buffer.handle())

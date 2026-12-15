@@ -1,12 +1,11 @@
-use std::marker::PhantomData;
-use std::ptr;
-use std::slice;
-
-use crate::cvt_p;
 use crate::error::ErrorStack;
 use crate::ffi;
 use crate::ffi::BIO_new_mem_buf;
 use crate::try_int;
+use crate::{cvt, cvt_p};
+use std::marker::PhantomData;
+use std::ptr;
+use std::slice;
 
 pub struct MemBioSlice<'a>(*mut ffi::BIO, PhantomData<&'a [u8]>);
 
@@ -54,15 +53,21 @@ impl MemBio {
         self.0
     }
 
+    /// An empty slice may indicate an error, use [`Self::try_get_buf`] instead.
     pub fn get_buf(&self) -> &[u8] {
+        self.try_get_buf().unwrap_or(&[])
+    }
+
+    pub fn try_get_buf(&self) -> Result<&[u8], ErrorStack> {
         unsafe {
-            let mut ptr = ptr::null();
+            let mut ptr: *const u8 = ptr::null();
             let mut len = 0;
-            if ffi::BIO_mem_contents(self.0, &mut ptr, &mut len) == 0 || ptr.is_null() {
-                return &[];
+            cvt(ffi::BIO_mem_contents(self.0, &mut ptr, &mut len))?;
+            // An empty BIO has a null data pointer
+            if len == 0 {
+                return Ok(&[]);
             }
-            // SAFETY: the null case is handled above and the memory BIO owns `len` bytes.
-            slice::from_raw_parts(ptr.cast(), len)
+            Ok(slice::from_raw_parts(ptr, len))
         }
     }
 }
@@ -75,6 +80,7 @@ mod tests {
     fn mem_bio_contents() {
         let bio = MemBio::new().unwrap();
         assert_eq!(bio.get_buf(), b"");
+        assert_eq!(bio.try_get_buf().unwrap(), b"");
 
         let contents = b"hello";
         // SAFETY: `bio` and `contents` remain valid for the duration of the call.
@@ -83,5 +89,6 @@ mod tests {
             1
         );
         assert_eq!(bio.get_buf(), contents);
+        assert_eq!(bio.try_get_buf().unwrap(), contents);
     }
 }
