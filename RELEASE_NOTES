@@ -1,4 +1,4 @@
-5.7.1
+5.7.2
 Notable behavior changes:
 - `X509StoreRef::objects` is deprecated and now unsafe because store mutations may invalidate the returned references.
 - X.509-only certificate APIs, including `SslContextBuilder::{set_default_verify_paths, set_ca_file, load_verify_locations}`, now return errors instead of reaching BoringSSL assertions for buffer contexts or shared certificate stores that cannot be mutated; per-connection custom verification remains supported for buffer contexts.
@@ -9,6 +9,18 @@ Notable behavior changes:
 - `boring` no longer depends on `libc`, allowing `wasm32-unknown-unknown` builds against a WebAssembly build of BoringSSL.
 - Apple `arm64e` targets are now supported.
 
+- 2026-12-14 Check *_set_ex_data failure instead of leaking the value
+- 2026-12-15 Require an OCSP response in credential setter
+- 2026-12-13 Add X.509 support to SslCredential
+- 2026-12-11 openssl-rust API compat
+- 2026-12-11 Fallible clone for X509Revoked
+- 2026-12-11 Check ASN1_INTEGER_dup failure
+- 2026-12-11 Safer uninit CryptoBufferMut
+- 2026-12-09 Add public CryptoBuffer abstraction
+- 2026-12-10 Fix Windows GNU CI toolchain paths
+- 2026-12-09 boring: support upstream BoringSSL's static inline SHA helpers
+- 2026-12-09 boring-sys: add BORING_BSSL_NO_LINK for externally linked BoringSSL
+- 2026-08-14 Add SLH-DSA support
 - 2026-12-08 Allow bindgen's manual division
 - 2026-12-07 Bump deps
 - 2026-12-07 Cargo lint
