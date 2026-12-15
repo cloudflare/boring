@@ -254,14 +254,13 @@ impl SslCredentialBuilder {
         }
     }
 
-    /// Sets or clears the credential's stapled OCSP response.
+    /// Sets the credential's stapled OCSP response.
     #[corresponds(SSL_CREDENTIAL_set1_ocsp_response)]
-    pub fn set_ocsp_response(&mut self, ocsp: Option<&CryptoBufferRef>) -> Result<(), ErrorStack> {
-        let ocsp_ptr = ocsp.map_or(ptr::null(), |buffer| buffer.as_ptr().cast_const());
+    pub fn set_ocsp_response(&mut self, ocsp: &CryptoBufferRef) -> Result<(), ErrorStack> {
         unsafe {
             cvt(ffi::SSL_CREDENTIAL_set1_ocsp_response(
                 self.0.as_ptr(),
-                ocsp_ptr,
+                ocsp.as_ptr().cast_const(),
             ))
         }
     }
@@ -374,8 +373,7 @@ mod tests {
             .unwrap();
 
         let mut builder = SslCredential::new_x509().unwrap();
-        builder.set_ocsp_response(Some(&ocsp)).unwrap();
-        builder.set_ocsp_response(None).unwrap();
+        builder.set_ocsp_response(&ocsp).unwrap();
         builder.set_signed_cert_timestamp_list(&valid_scts).unwrap();
         assert!(builder
             .set_signed_cert_timestamp_list(&invalid_scts)
@@ -395,8 +393,7 @@ mod tests {
 
         let mut builder = SslCredential::new_raw_public_key().unwrap();
         assert!(builder.set_cert_chain(&[leaf]).is_err());
-        assert!(builder.set_ocsp_response(Some(&ocsp)).is_err());
-        assert!(builder.set_ocsp_response(None).is_err());
+        assert!(builder.set_ocsp_response(&ocsp).is_err());
         assert!(builder.set_signed_cert_timestamp_list(&scts).is_err());
     }
 
