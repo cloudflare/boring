@@ -80,7 +80,7 @@ fn x509_credential_handshake_with_chain_ocsp_and_scts() {
     let mut builder = SslCredential::new_x509().unwrap();
     builder.set_cert_chain(&[leaf, intermediate]).unwrap();
     builder.set_private_key(&key).unwrap();
-    builder.set_ocsp_response(Some(&ocsp)).unwrap();
+    builder.set_ocsp_response(&ocsp).unwrap();
     builder.set_signed_cert_timestamp_list(&scts).unwrap();
     let credential = builder.build();
     assert!(credential.is_complete());
@@ -105,31 +105,6 @@ fn x509_credential_handshake_with_chain_ocsp_and_scts() {
     );
     let peer_chain = stream.ssl().peer_cert_chain().unwrap();
     assert_eq!(peer_chain.len(), 2);
-}
-
-#[test]
-fn x509_credential_clear_ocsp_response() {
-    let leaf = cert_pem_to_crypto_buffer(super::CERT);
-    let key = PKey::private_key_from_pem(KEY_PEM).unwrap();
-    let ocsp = CryptoBuffer::copy_from_slice(b"mock-ocsp-response").unwrap();
-
-    let mut builder = SslCredential::new_x509().unwrap();
-    builder.set_cert_chain(&[leaf]).unwrap();
-    builder.set_private_key(&key).unwrap();
-    builder.set_ocsp_response(Some(&ocsp)).unwrap();
-    builder.set_ocsp_response(None).unwrap();
-    let credential = builder.build();
-
-    let mut server = Server::builder_empty();
-    server.ctx().add_credential(&credential).unwrap();
-    let server = server.build();
-
-    let mut client = server.client_with_root_ca();
-    client.ctx().set_verify(SslVerifyMode::PEER);
-    client.ctx().enable_ocsp_stapling();
-    let stream = client.connect();
-
-    assert!(stream.ssl().ocsp_status().is_none());
 }
 
 #[test]
