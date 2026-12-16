@@ -85,3 +85,25 @@ async fn first_read_at_excludes_wait_before_client_hello() {
 
     future::join(server, client).await;
 }
+
+#[tokio::test]
+async fn into_inner_returns_underlying_stream() {
+    let (stream, addr) = create_server(|_| ());
+
+    let server = async { stream.await.unwrap().into_inner() };
+
+    let client = async {
+        connect(addr, |builder| builder.set_ca_file("tests/cert.pem"))
+            .await
+            .unwrap()
+            .into_inner()
+    };
+
+    let (server_tcp, client_tcp): (TcpStream, TcpStream) = future::join(server, client).await;
+
+    assert_eq!(client_tcp.peer_addr().unwrap(), addr);
+    assert_eq!(
+        server_tcp.peer_addr().unwrap(),
+        client_tcp.local_addr().unwrap()
+    );
+}
