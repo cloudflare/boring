@@ -163,6 +163,17 @@ impl<S> SslStream<S> {
         &mut self.0.get_mut().stream
     }
 
+    /// Consumes this `SslStream`, returning the underlying stream.
+    ///
+    /// This does not perform a TLS shutdown, so no close notification is sent
+    /// to the peer. Any data that BoringSSL has already read from the
+    /// underlying stream but that has not yet been returned by a read on this
+    /// `SslStream` is discarded.
+    #[must_use]
+    pub fn into_inner(self) -> S {
+        self.0.into_inner().stream
+    }
+
     /// Returns when a read from the underlying stream first returned data, or
     /// `None` if nothing has been read yet.
     ///
