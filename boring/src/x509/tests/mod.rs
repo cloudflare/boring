@@ -552,6 +552,46 @@ fn test_verify_fails() {
 }
 
 #[test]
+fn test_custom_time_expired() {
+    let cert = X509::from_pem(TEST_CERT).unwrap();
+    let ca = include_bytes!("../../../test/root-ca.pem");
+    let ca = X509::from_pem(ca).unwrap();
+    let chain = Stack::new().unwrap();
+
+    let mut store_bldr = X509StoreBuilder::new().unwrap();
+    store_bldr.add_cert(&ca).unwrap();
+    store_bldr
+        .param_mut()
+        .set_time(fixture_verify_time() + 10 * 365 * 24 * 60 * 60); // about 10 years later
+    let store = store_bldr.build();
+
+    let mut context = X509StoreContext::new().unwrap();
+    assert!(!context
+        .init(&store, &cert, &chain, |c| c.verify_cert())
+        .unwrap());
+}
+
+#[test]
+fn test_custom_time_too_soon() {
+    let cert = X509::from_pem(TEST_CERT).unwrap();
+    let ca = include_bytes!("../../../test/root-ca.pem");
+    let ca = X509::from_pem(ca).unwrap();
+    let chain = Stack::new().unwrap();
+
+    let mut store_bldr = X509StoreBuilder::new().unwrap();
+    store_bldr.add_cert(&ca).unwrap();
+    store_bldr
+        .param_mut()
+        .set_time(fixture_verify_time() - 10 * 365 * 24 * 60 * 60); // about 10 years earlier
+    let store = store_bldr.build();
+
+    let mut context = X509StoreContext::new().unwrap();
+    assert!(!context
+        .init(&store, &cert, &chain, |c| c.verify_cert())
+        .unwrap());
+}
+
+#[test]
 fn test_save_subject_der() {
     let cert = X509::from_pem(TEST_CERT).unwrap();
 
