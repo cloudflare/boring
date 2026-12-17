@@ -312,6 +312,15 @@ jobs:
     - name: Install Rust (rustup)
       run: rustup update ${{ matrix.rust }} --no-self-update && rustup default ${{ matrix.rust }} && rustup target add ${{ matrix.target }}
       shell: bash
+    - name: Remove rustfmt to test bindgen fallback
+      if: matrix.thing == 'x86_64-msvc'
+      shell: bash
+      run: |
+        rustup component remove rustfmt || true
+        if rustfmt --version >/dev/null 2>&1; then
+          echo "rustfmt is still available" >&2
+          exit 1
+        fi
     - name: Get rust version
       id: rust-version
       shell: bash
@@ -398,7 +407,7 @@ jobs:
       id: test-cache-restore
       with:
         path: .cache/build-dir
-        key: wintest-v2-${{ matrix.target }}-${{ hashFiles('Cargo.lock', 'boring-sys/build/**/*.rs') }}
+        key: wintest-v3-${{ matrix.thing }}-${{ hashFiles('Cargo.lock', 'boring-sys/build/**/*.rs') }}
     - name: Build tests
       # We `build` because we want the linker to verify we are cross-compiling correctly for check-only targets.
       run: cargo build -vv --target ${{ matrix.target }} --tests ${{ matrix.extra_test_args }}
