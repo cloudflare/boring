@@ -5,11 +5,13 @@ use std::ptr;
 use crate::asn1::{Asn1Integer, Asn1Time};
 use crate::bn::BigNum;
 use crate::hash::MessageDigest;
+use crate::nid::Nid;
 use crate::pkey::{PKey, PKeyRef, Private};
 use crate::stack::Stack;
 use crate::x509::crl::{X509Crl, X509CrlBuilder, X509Revoked, X509RevokedBuilder};
 use crate::x509::store::{X509Store, X509StoreBuilder};
 use crate::x509::verify::X509VerifyFlags;
+use crate::x509::X509Name;
 use crate::x509::{
     X509Extension, X509ExtensionRef, X509NameRef, X509StoreContext, X509VerifyError, X509,
 };
@@ -351,4 +353,61 @@ fn rejects_crls_with_invalid_signatures() {
         .unwrap();
     assert!(!valid);
     assert_eq!(result, Err(X509VerifyError::CRL_SIGNATURE_FAILURE));
+}
+
+#[test]
+fn rejects_crls_with_wrong_ca() {
+    let cert = X509::from_pem(super::TEST_CERT).unwrap();
+    let (root, _) = root_ca();
+
+    let mut wrong_root = X509Name::builder().unwrap();
+    wrong_root
+        .append_entry_by_nid(Nid::COMMONNAME, "foobar.com")
+        .unwrap();
+    let wrong_name = wrong_root.build();
+    let wrong_key = super::pkey();
+    let crl = build_crl(&wrong_name, &wrong_key, None);
+
+    let store = crl_checking_store(&root, None);
+    let chain = Stack::new().unwrap();
+    let mut crls = Stack::new().unwrap();
+    crls.push(crl).unwrap();
+    let mut context = X509StoreContext::new().unwrap();
+    let (valid, result) = context
+        .init(&store, &cert, &chain, |context| {
+            let valid = context.verify_cert_with_crls(crls)?;
+            Ok((valid, context.verify_result()))
+        })
+        .unwrap();
+    assert!(!valid);
+    assert_eq!(result, Err(X509VerifyError::UNABLE_TO_GET_CRL));
+}
+
+#[test]
+fn test_custom_time_crl() {
+    let cert = X509::from_pem(super::TEST_CERT).unwrap();
+    let (root, root_key) = root_ca();
+
+    let revoked = X509Revoked::new(cert.serial_number(), &crl_time(-43_200)).unwrap();
+    let crl = build_crl_at(
+        root.subject_name(),
+        &root_key,
+        43_200, // not valid yet!
+        Some(revoked),
+        None,
+    );
+
+    let store = crl_checking_store(&root, None);
+    let chain = Stack::new().unwrap();
+    let mut crls = Stack::new().unwrap();
+    crls.push(crl).unwrap();
+    let mut context = X509StoreContext::new().unwrap();
+    let (valid, result) = context
+        .init(&store, &cert, &chain, |context| {
+            let valid = context.verify_cert_with_crls(crls)?;
+            Ok((valid, context.verify_result()))
+        })
+        .unwrap();
+    assert!(!valid);
+    assert_eq!(result, Err(X509VerifyError::CRL_NOT_YET_VALID));
 }
