@@ -753,6 +753,14 @@ impl X509Ref {
         }
     }
 
+    /// Returns the extensions of the certificate.
+    #[corresponds(X509_get0_extensions)]
+    pub fn extensions(&self) -> Option<&StackRef<X509Extension>> {
+        unsafe {
+            StackRef::<X509Extension>::from_const_ptr_opt(ffi::X509_get0_extensions(self.as_ptr()))
+        }
+    }
+
     /// Checks whether the certificate matches the given hostname.
     ///
     /// This uses the default hostname matching behavior. Use
