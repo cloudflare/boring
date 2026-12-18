@@ -511,13 +511,28 @@ impl X509Builder {
         }
     }
 
-    /// Signs the certificate with a private key.
+    /// Signs the certificate with a private key and the specified digest.
+    ///
+    /// For key types that do not take a digest, such as ML-DSA and Ed25519,
+    /// use [`X509Builder::sign_without_digest`].
     #[corresponds(X509_sign)]
     pub fn sign<T>(&mut self, key: &PKeyRef<T>, hash: MessageDigest) -> Result<(), ErrorStack>
     where
         T: HasPrivate,
     {
         unsafe { cvt(ffi::X509_sign(self.0.as_ptr(), key.as_ptr(), hash.as_ptr())) }
+    }
+
+    /// Signs the certificate with a private key, without specifying a digest.
+    ///
+    /// Use this for key types that do not take a separate digest, such as ML-DSA
+    /// and Ed25519. Returns an error if the key requires an explicit digest.
+    #[corresponds(X509_sign)]
+    pub fn sign_without_digest<T>(&mut self, key: &PKeyRef<T>) -> Result<(), ErrorStack>
+    where
+        T: HasPrivate,
+    {
+        unsafe { cvt(ffi::X509_sign(self.0.as_ptr(), key.as_ptr(), ptr::null())) }
     }
 
     /// Consumes the builder, returning the certificate.
