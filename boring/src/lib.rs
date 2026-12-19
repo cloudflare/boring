@@ -14,7 +14,8 @@
 //! ## BoringSSL version
 //!
 //! By default, the crate statically links against a pinned BoringSSL revision, vendored as a
-//! submodule at `boring-sys/deps/boringssl`. The current pin is upstream tag `0.20261020.0`.
+//! submodule at `boring-sys/deps/boringssl`. The current pin is
+//! [`0.20261020.0`](https://github.com/google/boringssl/commit/d3bf4795ad5b79d646cddf2fec687da5b9b502db).
 //! *Note*: any BoringSSL revision bumps will be released as a minor version update of all crates.
 //!
 //! # Compilation and linking options
