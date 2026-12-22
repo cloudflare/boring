@@ -62,6 +62,10 @@ pq-experimental = ["boring-sys/pq-experimental"]
 # those for `pq-experimental` feature apply.
 underscore-wildcards = ["boring-sys/underscore-wildcards"]
 
+# Does nothing. Boring 5 gates its `SslCredential` API behind this feature, so
+# crates that support both major versions can always enable it.
+credential = []
+
 # Controlling key exchange preferences at compile time
 
 # Choose key exchange preferences at compile time. This prevents the user from
