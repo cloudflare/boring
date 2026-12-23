@@ -24,6 +24,7 @@ pub(crate) struct Features {
     pub(crate) underscore_wildcards: bool,
     pub(crate) allow_crl_extensions_bad_version: bool,
     pub(crate) relax_cert_validation: bool,
+    pub(crate) release_peer_x509: bool,
 }
 
 pub(crate) struct ResolvedEnvVar<T> {
@@ -126,7 +127,8 @@ impl Config {
 
         let features_with_patches_enabled = self.features.rpk
             || self.features.underscore_wildcards
-            || self.features.relax_cert_validation;
+            || self.features.relax_cert_validation
+            || self.features.release_peer_x509;
 
         let patches_required = features_with_patches_enabled && !self.env.assume_patched;
 
@@ -154,6 +156,7 @@ impl Features {
             )
             .is_some(),
             relax_cert_validation: env::var_os("CARGO_FEATURE_RELAX_CERT_VALIDATION").is_some(),
+            release_peer_x509: env::var_os("CARGO_FEATURE_RELEASE_PEER_X509").is_some(),
         }
     }
 

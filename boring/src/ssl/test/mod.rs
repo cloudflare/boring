@@ -40,6 +40,8 @@ mod custom_verify;
 mod ech;
 mod mock_clock;
 mod private_key_method;
+#[cfg(feature = "release-peer-x509")]
+mod release_peer_x509;
 mod scts;
 mod server;
 mod session;

@@ -45,7 +45,7 @@ include = [
 ]
 
 [package.metadata.docs.rs]
-features = ["rpk", "underscore-wildcards", "mlkem"]
+features = ["rpk", "underscore-wildcards", "release-peer-x509", "mlkem"]
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
@@ -86,6 +86,14 @@ underscore-wildcards = []
 # guard, hardwired to the relaxed behaviour, making RSA keyUsage mismatches
 # non-fatal again. Non-RSA keyUsage enforcement is unaffected.
 relax-cert-validation = []
+
+# Applies a patch that adds `SSL_release_peer_x509`, which frees the parsed
+# copies of the peer's certificates once a handshake is done. This feature is
+# necessary in order to compile the bindings for the default branch of
+# boringSSL. Alternatively, a version of boringSSL that implements the same
+# function can be provided by setting `BORING_BSSL{,_FIPS}_SOURCE_PATH` and
+# `BORING_BSSL{,_FIPS}_ASSUME_PATCHED`.
+release-peer-x509 = []
 
 [build-dependencies]
 bindgen = { workspace = true }
