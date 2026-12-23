@@ -76,7 +76,7 @@ checksum = "c4512299f36f043ab09a583e57bceb5a5aab7a73db1805848e8fef3c9e8c78b3"
 
 [[package]]
 name = "boring"
-version = "4.22.0"
+version = "4.23.0"
 dependencies = [
  "bitflags",
  "boring-sys",
@@ -90,7 +90,7 @@ dependencies = [
 
 [[package]]
 name = "boring-sys"
-version = "4.22.0"
+version = "4.23.0"
 dependencies = [
  "bindgen",
  "cmake",
@@ -546,7 +546,7 @@ dependencies = [
 
 [[package]]
 name = "hyper-boring"
-version = "4.22.0"
+version = "4.23.0"
 dependencies = [
  "antidote",
  "boring",
@@ -959,7 +959,7 @@ dependencies = [
 
 [[package]]
 name = "tokio-boring"
-version = "4.22.0"
+version = "4.23.0"
 dependencies = [
  "anyhow",
  "boring",

@@ -1,3 +1,31 @@
+4.23.0
+- 2026-12-22 Add no-op credential feature for compatibility with boring 5
+- 2026-11-24 Annotate private key method table lifetime
+- 2026-11-30 Make ex-data indices auto-trait neutral
+- 2026-11-30 Fix callback lookup after SSL context swaps
+- 2026-11-30 Harden FFI slice construction
+- 2026-12-02 Preserve session contexts for raw SSL objects
+- 2026-12-02 Fix memory leak on error path
+- 2026-12-01 Clean up X509 store context before reset
+- 2026-11-27 Fix async TLS write shutdown across polls
+- 2026-11-17 Fix X509VerifyParamRef::set_time on 32-bit musl targets
+- 2026-10-19 boring-sys: clear repository-local git env vars in build script
+- 2026-05-27 Fix dangling pointer in `X509StoreContextRef::set_verify_param`
+- 2026-02-13 Fix null handling, sync with rust-openssl
+- 2026-02-10 symm: Ensure `Cipher::from_nid()` handles GCM NIDs
+- 2023-05-11 fix: BIO_set_retry_write when BIO_CTRL_FLUSH to allow writer returns WouldBlock on flush
+- 2025-12-20 Rework SslMethod
+- 2026-01-20 Flip is_rpk to has_x509_support
+- 2026-12-01 Backfill v4 release notes
+- 2026-12-01 Prepare v4.x release tooling
+- 2026-11-26 Renew tokio-boring test certificate
+- 2026-12-01 Clippy
+- 2026-08-15 Refresh test certs
+- 2026-08-15 Update test cert digests
+- 2026-08-12 update tests for renewed tls fixtures
+- 2026-08-12 refresh expired tls test certificates
+- 2026-07-27 ci,mac: bew trust messense/macos-cross-toolchains
+
 4.22.0
 - 2026-04-24 Clippy
 - 2026-04-22 Bump
@@ -14,24 +42,32 @@
 - 2026-01-21 Fix docs.rs build
 
 4.21.0
-
-- 2026-01-05 Warn about set_curves() removal
-- 2026-01-05 Deprecate set_ex_data()
 - 2026-01-05 Fix build with --no-default-features
-- 2026-01-05 Make set_curves_list always available
+- 2026-01-16 Ensure dependency requirements are bumped
+- 2026-01-16 Bump and fix boring-sys minimum version
+- 2026-01-19 Fix deprecated call
+- 2025-12-10 Can't cross-build with clang-12 due to libc++ mismatch
 - 2026-01-19 Use fips-build-compatible ERR_add_error_data
+- 2026-01-16 Include err.h in FFI bindings
+- 2026-01-05 Make set_curves_list always available
+- 2026-01-05 Warn about set_curves() removal
+- 2026-01-05 Deprecate set_ex_data
 
 4.20.0
+- 2025-11-14 Bump
+- 2025-10-01 Fix string data conversion in ErrorStack::put()
+- 2025-10-14 Freebsd build
+- 2025-09-30 pq: fix MSVC C4146 warning
+- 2025-06-13 Add more reliable library_reason()
+- 2025-06-13 Ensure that ERR_LIB type can be named
+- 2025-09-26 Upgrade deps
+- 2025-09-26 Skip Rust version detection for bindgen
+- 2025-09-26 Style nits
+- 2025-09-26 Deprecated GHA feature
+- 2025-09-26 Ensure rustfmt and clippy are available
 - 2025-08-26 Support TARGET_CC and CC_{target}
 - 2025-08-26 Fix swapped host/target args
 - 2025-06-13 CStr UTF-8 improvements
-- 2025-09-26 Skip Rust version detection for bindgen
-- 2025-09-26 Upgrade deps
-- 2025-06-13 Ensure that ERR_LIB type can be named
-- 2025-06-13 Add more reliable library_reason()
-- 2025-09-30 pq: fix MSVC C4146 warning
-- 2025-10-14 Freebsd build
-- 2025-10-01 Fix string data conversion in ErrorStack::put()
 
 4.19.0
 - 2025-09-03 Add binding for X509_check_ip_asc
@@ -43,23 +79,27 @@
 - 2025-09-03 Fix doc links
 
 4.18.0
-- 2025-05-29 Add set_verify_param
-- 2025-05-28 Add support for X509_STORE_CTX_get0_untrusted
-- 2025-06-02 Add X509VerifyParamRef::copy_from (#361)
-- 2025-06-02 Fix X509VerifyContextRef::set_verify_param (#358)
-- 2025-06-02 Ensure we call X509_STORE_CTX_cleanup on error path too (#360)
-- 2025-06-02 Add mutable ex_data APIs for X509StoreContext
-- 2025-06-02 Add X509StoreContextRef::init_without_cleanup
-- 2025-06-04 Rename to reset_with_context_data
-- 2025-06-05 Avoid panicking in error handling
-- 2025-06-05 Don't unwrap when Result can be returned instead
-- 2025-06-04 Make X509Store shareable between contexts
-- 2025-06-05 Sprinkle #[must_use] (#368)
-- 2025-06-05 Expose SSL_set1_groups to Efficiently Set Curves on SSL Session (#346)
-- 2025-06-09 Upgrade bindgen to v0.72.0
-- 2025-06-13 Expose PKey::raw_{private,public}_key (#364)
+- 2025-08-29 Bump
+- 2025-08-26 Clippy
+- 2025-07-21 Remove some comments referring to OpenSSL
+- 2025-06-10 Use cargo:warning for warnings
 - 2025-06-10 Don't link binaries on docs.rs
-- 2025-06-11 Use cargo:warning for warnings
+- 2025-06-13 Expose PKey::raw_{private,public}_key (#364)
+- 2025-06-09 Upgrade bindgen to v0.72.0
+- 2025-06-06 Expose SSL_set1_groups to Efficiently Set Curves on SSL Session (#346)
+- 2025-06-05 Sprinkle #[must_use] (#368)
+- 2025-06-04 Make X509Store shareable between contexts
+- 2025-05-20 Clippy
+- 2025-06-05 Don't unwrap when Result can be returned instead
+- 2025-06-05 Avoid panicking in error handling
+- 2025-06-04 Rename to reset_with_context_data
+- 2025-06-02 Add X509StoreContextRef::init_without_cleanup
+- 2025-06-02 Add mutable ex_data APIs for X509StoreContext
+- 2025-06-02 Ensure we call X509_STORE_CTX_cleanup on error path too (#360)
+- 2025-06-02 Fix X509VerifyContextRef::set_verify_param (#358)
+- 2025-06-02 Add X509VerifyParamRef::copy_from (#361)
+- 2025-05-28 Add support for X509_STORE_CTX_get0_untrusted
+- 2025-05-30 Add set_verify_param
 
 4.17.0
 - 2025-05-27 Revert "feat(x509): Implement `Clone` for `X509Store` (#339)" (#353)
@@ -1163,6 +1203,8 @@
 - 2017-07-22 Build OpenSSL with debuginfo
 - 2017-07-22 Set RUST_BACKTRACE=1 on tests
 - 2017-07-22 Mention Debian for apt-get instructions
+
+0.9.15
 - 2017-07-20 Forbid LibreSSL 2.5.6+
 - 2017-07-20 Fix X509::clone impl
 - 2017-07-17 Support for LibreSSL 2.5.5
@@ -1184,6 +1226,8 @@
 - 2017-05-26 Expose PSK via a SslContextBuilder::set_psk_callback method
 - 2017-06-25 Enable build on LibreSSL 5.6.0 development branch.
 - 2017-06-24 Add PKey::private_key_from_der
+
+0.9.14
 - 2017-06-15 Properly reexport ConnectConfiguration
 - 2017-06-10 Fix documentation typo
 - 2017-06-07 remove unused dependencies on windows
@@ -1191,9 +1235,13 @@
 - 2017-06-03 Add pkg-config
 - 2017-05-30 Little docs fix
 - 2017-05-30 Add a fixme
+
+0.9.13
 - 2017-05-22 Update bitflags 0.8 -> 0.9
 - 2017-05-20 Explicitly initialize OpenSSL 1.1.0
 - 2017-05-20 Rustfmt
+
+0.9.12
 - 2017-05-12 Test LibreSSL 2.5.4
 - 2017-05-12 Fix support for LibreSSL versions other than 2.5.0
 - 2017-05-11 use appveyor DownloadFile to download cacert.pem
@@ -1203,16 +1251,24 @@
 - 2017-05-06 Add a note to rename variant
 - 2017-05-03 Clarify use of ssl::HandshakeError::Interrupted
 - 2017-04-15 Expose the lower level SHA functions
+
+0.9.11
 - 2017-04-12 Don't force allocation for message digests
 - 2017-04-11 (issues-600) Avoid compiling ec2m code against no-ec2m openssl
 - 2017-04-04 Add new EC/PKEY methods to permit deriving shared secrets.
 - 2017-04-04 Don't exclude test data from package
 - 2017-04-03 bump bitflags to 0.8
 - 2017-03-29 show help message when pkg-config is missing
+
+0.9.10
 - 2017-03-25 Fix order of arguments to BN_rand_range and BN_pseudo_rand_range
 - 2017-03-25 Logic to support client-side session reuse
 - 2017-03-16 Panic if lock managed by `locking_function` is doubly unlocked
+
+0.9.9
 - 2017-03-13 (maint) Recreate ability to pass in OPENSSL_LIBS variable
+
+0.9.8
 - 2017-03-07 Don't allow Stacks to be allocated with a null-ptr
 - 2017-03-06 Fix for empty stacks
 - 2017-03-06 Add test to run into issue with stack.len()
@@ -1239,6 +1295,8 @@
 - 2017-02-16 Update 1.1.0 version
 - 2017-02-15 De-quote README line
 - 2017-02-15 Support PKCS#8 private key deserialization
+
+0.9.7
 - 2017-02-11 Fix for libressl
 - 2017-02-11 Update deprecation version
 - 2017-02-11 Use published foreign_types
@@ -1279,6 +1337,19 @@
 - 2017-01-23 add pkcs12_create and to_der funcs
 - 2017-01-20 Add categories
 - 2017-01-14 OCSP functionality
+- 2016-11-08 Docs
+- 2016-11-07 Deprecate X509Generator
+- 2016-11-07 Use X509Builder in X509Generator
+- 2016-11-07 Add init calls to new constructors
+- 2016-11-07 Add an X509ReqBuilder
+- 2016-11-07 Add stack creation and push
+- 2016-11-07 Add SubjectAlternativeName
+- 2016-11-07 More extension progress
+- 2016-11-07 Start of extension support
+- 2016-11-06 Add conf module
+- 2016-11-06 Start on an X509Builder
+
+0.9.6
 - 2017-01-08 Fix typo
 - 2017-01-08 Add methods to construct SslAcceptorBuilder without key and cert
 - 2017-01-07 Adjust minimum pkg-config version
@@ -1290,6 +1361,8 @@
 - 2017-01-05 Types and accessor for SslSession
 - 2017-01-05 Add SSL_SESSION functions
 - 2017-01-05 Add SSL_SESSION
+
+0.9.5
 - 2017-01-03 Clean up EcKey example a bit
 - 2017-01-03 Add X509::stack_from_pem
 - 2016-12-31 add EcKey creation from EcPoint, public_key
@@ -1305,18 +1378,24 @@
 - 2017-01-01 Fix doc reference
 - 2016-12-31 Indicate that memcmp::eq should be used for HMACs
 - 2016-12-24 Use metadeps to specify pkg-config dependencies declaratively
+
+0.9.4
 - 2016-12-20 Add Travis build against LibreSSL
 - 2016-12-21 Add LibreSSL 2.5.0 support
 - 2016-12-21 duplicate ossl10x.rs to libressl.rs
 - 2016-12-20 Handle zero-length reads/writes
 - 2016-12-14 Explain how to install trusted root certificates
 - 2016-12-12 Allow OPENSSL_{LIB,INCLUDE}_DIR to override OPENSSL_DIR
+
+0.9.3
 - 2016-12-10 Switch to docs.rs for docs
 - 2016-12-10 Fix ErrorStack display
 - 2016-12-09 Add Blowfish tests
 - 2016-12-09 Use EVP_bf_cfb64 instead of EVP_bf_cfb
 - 2016-12-09 Add Blowfish support
 - 2016-12-02 Update README.md
+
+0.9.2
 - 2016-11-28 Implement Clone for SslConnector and SslAcceptor
 - 2016-11-19 Cleanup
 - 2016-11-16 Return Option from group
@@ -1366,6 +1445,8 @@
 - 2016-11-11 Add EcKey <-> PKey conversions
 - 2016-11-11 PKey <-> DH conversions
 - 2016-11-11 Add PKey::dsa
+
+0.9.1
 - 2016-11-11 Don't test 32 bit osx openssl install
 - 2016-11-11 Move osx builds to top of list
 - 2016-11-11 Fix EOF detection
@@ -1377,21 +1458,12 @@
 - 2016-11-08 Add convenience functions for AEAD encryption/decryption
 - 2016-11-08 Actually support AES GCM
 - 2016-11-08 Don't recommend light version on Windows
-- 2016-11-08 Docs
-- 2016-11-07 Deprecate X509Generator
-- 2016-11-07 Use X509Builder in X509Generator
-- 2016-11-07 Add init calls to new constructors
-- 2016-11-07 Add an X509ReqBuilder
-- 2016-11-07 Add stack creation and push
-- 2016-11-07 Add SubjectAlternativeName
-- 2016-11-07 More extension progress
-- 2016-11-07 Start of extension support
-- 2016-11-06 Add conf module
-- 2016-11-06 Start on an X509Builder
 - 2016-11-06 Support client CA advertisement
 - 2016-11-06 Fix build on 1.0.1
 - 2016-11-06 Add accessors for cert and private key
 - 2016-11-06 Provide a tailored error message on Linux
+
+0.9.0
 - 2016-11-06 Fixes
 - 2016-11-06 Remove set_rsa
 - 2016-11-06 Implement Pkcs12 via type_!
@@ -1697,10 +1769,16 @@
 - 2016-06-14 Move into utility module
 - 2016-06-13 Try to propagate callback panics
 - 2016-06-13 Add PKey::private_key_from_pem_cb
+
+0.7.14
 - 2016-07-01 Set auto retry
 - 2016-06-26 Test on 1.8
 - 2016-06-13 Document BigNum
+
+0.7.13
 - 2016-05-19 Update user32-sys and gdi32-sys to 0.2
+
+0.7.12
 - 2016-05-17 Rustfmt
 - 2016-05-17 Clean up RSA signature API
 - 2016-03-14 Fix order of 32- and 64-bit for mingw toolchain
@@ -1712,6 +1790,8 @@
 - 2016-05-04 add missing NIDs and use Nid as input to signing
 - 2016-05-03 take enum instead of ints from openssl header file
 - 2016-05-03 add constructor for private keys from bignums
+
+0.7.11
 - 2016-05-04 fixes typo in appveyor config
 - 2016-05-03 Update openssl version in CI
 - 2016-05-02 Remove dead C code
@@ -1730,6 +1810,8 @@
 - 2016-04-14 Add 1DES symm ciphers (des-cbc, des-ecb, des-cfb, des-ofb)
 - 2016-04-30 Add accessors for x509 subject alt names
 - 2016-04-29 Start on GeneralName
+
+0.7.10
 - 2016-04-17 Add docs for set_default_verify_paths
 - 2016-04-17 Add SslContext::set_default_verify_paths
 - 2016-04-14 Update for nightly changes
@@ -1737,14 +1819,20 @@
 - 2016-04-13 Resolves #378 - Module version with the version information
 - 2016-04-13 Add ability to set session ID context on an SSL context
 - 2016-04-10 copy PKey using DER encode and decode
+
+0.7.9
 - 2016-04-06 add EVP_PKEY_copy_parameters to FFI
 - 2016-04-04 Add safe wrapper BioMethod for ffi::BIO_METHOD
 - 2016-03-27 Cleanup
 - 2016-03-27 Update for nightly changes
 - 2016-03-21 Cast correctly c_char raw pointers (fixes build on ARM #363)
+
+0.7.8
 - 2016-03-18 Allow Rust to infer the type of the argument to SSL_CIPHER_description.
 - 2016-03-18 Clean up BIO name
 - 2016-03-18 Simplify panic safety logic for new nightly
+
+0.7.7
 - 2016-03-11 Fix nightly warnings about zero-sized fn pointers
 - 2015-10-11 Update README.md.
 - 2015-10-11 Update README.md
@@ -1761,6 +1849,8 @@
 - 2016-02-18 Add SSL_get_version
 - 2016-02-17 Add support for SSL_CIPHER
 - 2016-02-28 Bump bitflags to 0.4
+
+0.7.6
 - 2016-02-09 More deprecated function cleanup
 - 2016-02-09 Stop using deprecated method
 - 2016-02-02 Update appveyor openssl version
@@ -1783,6 +1873,8 @@
 - 2016-01-01 Implement the possibility to create BigNums from their ffi counterpart
 - 2016-01-01 Add RSA structs
 - 2016-01-23 Exclude test directory from package
+
+0.7.5
 - 2016-01-22 Fix connect and accept error reporting
 - 2016-01-22 Remove raw_pointer_derive lint.
 - 2016-01-18 openssl/ssl/context: test that we are refcounting correctly
@@ -1797,12 +1889,16 @@
 - 2016-01-05 Added PEM_read_bio_RSAPrivateKey and PEM_read_bio_RSA_PUBKEY
 - 2016-01-07 Mark PKey as `Send` and `Sync`
 - 2015-12-19 Update README doc link
+
+0.7.4
 - 2015-12-19 Rustfmt
 - 2015-12-19 Fix deprecation location
 - 2015-12-19 Drop verbose flag
 - 2015-12-19 Add a script to build docs with all features enabled
 - 2015-12-19 Work around the worst of clone bogusness
 - 2015-12-18 Fix Cargo.toml to actually depend on gdi32-sys and user32-sys
+
+0.7.3
 - 2015-12-18 Disable cross compilation for now
 - 2015-12-18 Fix nonblocking behavior
 - 2015-12-17 Travis fixes
@@ -1813,6 +1909,8 @@
 - 2015-12-16 Fix regression of c_char type mismatches on ARM
 - 2015-12-16 Rustfmt
 - 2015-12-16 Fix bounds on ssl_read and ssl_write
+
+0.7.2
 - 2015-12-16 Cleanup SNI stuff
 - 2015-12-16 Cleanup
 - 2015-12-10 Put pbkdf2_hmac_{256,512}() behind feature gate
@@ -1840,11 +1938,15 @@
 - 2015-12-08 (maint) Update appveyor link to the OpenSSL download
 - 2015-11-30 Cast correctly c_char raw pointers (fixes build on ARM #314)
 - 2015-11-29 Mention el cap changes in readme
+
+0.7.1
 - 2015-11-28 Avoid empty include paths (i.e. cc -I "" ) as they are not supported by GCC. Fix #311
 - 2015-11-21 Implement try_clone for MaybeSslStream
 - 2015-11-20 Fixed a typo in a comment.
 - 2015-11-18 Fix a leak when using `EVP_PKEY_get1_RSA`.
 - 2015-11-17 Remove unecessary build dependency
+
+0.7.0
 - 2015-11-17 Mention why the windows deps are there
 - 2015-11-17 Don't depend on wildcard windows deps
 - 2015-10-25 Explicitly depend on gdi32 and user32 on Windows
@@ -1873,6 +1975,8 @@
 - 2015-09-23 Get nonblocking tests working on OSX/Windows
 - 2015-09-20 Nonblocking streams support.
 - 2015-10-15 Expose RSA_generate_key_ex.
+
+0.6.7
 - 2015-10-13 Add metadata for the include dir of openssl
 - 2015-10-15 Revert "Merge pull request #280 from ltratt/libressl_build"
 - 2015-10-15 Update OpenSSL version checks to 1.0 numbers instead of 0.10 numbers
@@ -1881,6 +1985,8 @@
 - 2015-10-12 Add certs.pem in cert probe list
 - 2015-10-03 Fix build on LibreSSL.
 - 2015-10-02 Add public key PEM read function.
+
+0.6.6
 - 2015-10-05 Clean up init stuff
 - 2015-10-05 Set threadid_func on linux/osx (fixes #281)
 - 2015-10-02 Update documentation about SSLv23
@@ -2446,6 +2552,8 @@
 - 2012-10-09 Expose the submodules
 - 2012-10-02 Update for language changes
 - 2012-09-28 Update to rust HEAD
+
+0.1
 - 2012-07-04 Add a .gitignore
 - 2012-07-04 Update to latest rustc syntax.
 - 2012-06-21 Fix no-implicit-copies warnings
