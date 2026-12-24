@@ -478,6 +478,24 @@ impl PKey<Private> {
         }
     }
 
+    /// Decodes exactly one unencrypted, DER-encoded PKCS#8 private key.
+    ///
+    /// Unlike [`Self::private_key_from_pkcs8`], this rejects trailing bytes.
+    #[corresponds(EVP_parse_private_key)]
+    pub fn private_key_from_pkcs8_exact(der: &[u8]) -> Result<PKey<Private>, ErrorStack> {
+        ffi::init();
+        let mut cbs = ffi::cbs_init(der);
+        // SAFETY: `der` backs `cbs` for the call. On success, the parser
+        // returns a newly allocated key that we transfer to `PKey`.
+        let key = unsafe { PKey::from_ptr(cvt_p(ffi::EVP_parse_private_key(&mut cbs))?) };
+        if cbs.len != 0 {
+            return Err(ErrorStack::internal_error_str(
+                "trailing bytes after private key",
+            ));
+        }
+        Ok(key)
+    }
+
     /// Deserializes a DER-formatted PKCS#8 private key, using a callback to retrieve the password
     /// if the key is encrypted.
     ///
@@ -579,6 +597,16 @@ mod tests {
     fn test_unencrypted_pkcs8() {
         let key = include_bytes!("../test/pkcs8-nocrypt.der");
         PKey::private_key_from_pkcs8(key).unwrap();
+    }
+
+    #[test]
+    fn test_unencrypted_pkcs8_exact() {
+        let mut der = include_bytes!("../test/pkcs8-nocrypt.der").to_vec();
+        PKey::private_key_from_pkcs8_exact(&der).unwrap();
+        assert!(PKey::private_key_from_pkcs8_exact(&der[..der.len() - 1]).is_err());
+
+        der.push(0);
+        assert!(PKey::private_key_from_pkcs8_exact(&der).is_err());
     }
 
     #[test]
