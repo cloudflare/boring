@@ -306,11 +306,9 @@ fn get_boringssl_cmake_config(config: &Config) -> cmake::Config {
 
         "emscripten" => {
             // BoringSSL assembly is not supported on wasm32-unknown-emscripten.
+            // `cmake` runs `emcmake cmake`, which applies Emscripten.cmake itself.
             boringssl_cmake.define("OPENSSL_NO_ASM", "YES");
-            let emscripten_root = find_emscripten_root(config).expect(
-                "Please set EMSCRIPTEN or EMSDK (or put emcc on PATH) for Emscripten build",
-            );
-            Some(emscripten_root.join("cmake/Modules/Platform/Emscripten.cmake"))
+            None
         }
 
         _ => None,
@@ -400,21 +398,43 @@ fn get_extra_clang_args_for_bindgen(config: &Config) -> Vec<String> {
             }
         }
         "emscripten" => {
-            // Emscripten's clang defaults to hidden symbol visibility while BoringSSL's
-            // OPENSSL_EXPORT expands to empty on Emscripten. Without -fvisibility=default,
-            // libclang treats BoringSSL declarations as hidden and bindgen omits them.
+            // BoringSSL's OPENSSL_EXPORT is empty for static builds, while Emscripten's clang
+            // defaults to hidden symbol visibility. Without -fvisibility=default, libclang
+            // treats BoringSSL declarations as hidden and bindgen omits them.
             params.push("-fvisibility=default".to_string());
-            if let Some(emscripten_root) = find_emscripten_root(config) {
-                let sysroot = emscripten_root.join("cache/sysroot");
-                if sysroot.is_dir() {
-                    params.push(format!("--sysroot={}", sysroot.display()));
-                    for subdir in ["include/wasm32-emscripten", "include"] {
-                        let inc = sysroot.join(subdir);
-                        if inc.is_dir() {
-                            params.push("-isystem".to_string());
-                            params.push(inc.display().to_string());
+            println!("cargo:rerun-if-env-changed=EM_CACHE");
+            println!("cargo:rerun-if-env-changed=EM_CONFIG");
+            let em_config = if cfg!(windows) {
+                "em-config.bat"
+            } else {
+                "em-config"
+            };
+            match run_command(Command::new(em_config).arg("CACHE")) {
+                Ok(output) => {
+                    let cache = std::str::from_utf8(&output.stdout)
+                        .expect("em-config CACHE output")
+                        .trim();
+                    let sysroot = PathBuf::from(cache).join("sysroot");
+                    if sysroot.is_dir() {
+                        params.push(format!("--sysroot={}", sysroot.display()));
+                        for subdir in ["include/wasm32-emscripten", "include"] {
+                            let inc = sysroot.join(subdir);
+                            if inc.is_dir() {
+                                params.push("-isystem".to_string());
+                                params.push(inc.display().to_string());
+                            }
                         }
+                    } else {
+                        println!(
+                            "cargo:warning=Emscripten sysroot not found at {}",
+                            sysroot.display()
+                        );
                     }
+                }
+                Err(e) => {
+                    println!(
+                        "cargo:warning=failed to query Emscripten cache via `{em_config} CACHE`: {e}"
+                    );
                 }
             }
         }
@@ -612,62 +632,6 @@ fn build_boringssl_or_get_prebuilt(config: &Config) -> &Path {
             path
         }
     })
-}
-
-fn find_emscripten_root(config: &Config) -> Option<PathBuf> {
-    let is_valid = |dir: &Path| {
-        dir.join("cmake/Modules/Platform/Emscripten.cmake")
-            .is_file()
-    };
-
-    if let Some(dir) = &config.env.emscripten_root {
-        if is_valid(dir) {
-            return Some(dir.clone());
-        }
-    }
-    if let Some(emsdk) = &config.env.emsdk {
-        let dir = emsdk.join("upstream/emscripten");
-        if is_valid(&dir) {
-            return Some(dir);
-        }
-    }
-    if let Some(linker) = &config.env.emscripten_linker {
-        for candidate in [
-            linker.parent().map(Path::to_path_buf),
-            linker
-                .canonicalize()
-                .ok()
-                .and_then(|p| p.parent().map(Path::to_path_buf)),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            if is_valid(&candidate) {
-                return Some(candidate);
-            }
-        }
-    }
-    if let Some(path_var) = std::env::var_os("PATH") {
-        let emcc_name = if cfg!(windows) { "emcc.bat" } else { "emcc" };
-        for dir in std::env::split_paths(&path_var) {
-            let emcc = dir.join(emcc_name);
-            if emcc.is_file() {
-                if is_valid(&dir) {
-                    return Some(dir);
-                }
-                if let Some(real_dir) = emcc
-                    .canonicalize()
-                    .ok()
-                    .and_then(|p| p.parent().map(Path::to_path_buf))
-                {
-                    if is_valid(&real_dir) {
-                        return Some(real_dir);
-                    }
-                }
-            }
-        }
-    }
-    None
 }
 
 fn get_cpp_runtime_lib(config: &Config) -> Option<String> {
