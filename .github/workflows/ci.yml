@@ -146,6 +146,7 @@ jobs:
         - i686-msvc
         - x86_64-msvc
         - x86_64-msvc-static
+        - wasm32-emscripten
         include:
         - check_only: false
         - extra_test_args: ''
@@ -302,6 +303,14 @@ jobs:
             RUSTFLAGS: -Dwarnings -C target-feature=+crt-static
           # CI's Windows doesn't have required root certs
           extra_test_args: --workspace --exclude tokio-boring --exclude hyper-boring -Z checksum-freshness
+        - thing: wasm32-emscripten
+          target: wasm32-unknown-emscripten
+          rust: stable
+          os: ubuntu-latest
+          check_only: true
+          custom_env:
+            RUSTFLAGS: -Dwarnings -Clink-arg=-sDEFAULT_TO_CXX
+          extra_test_args: -p boring-sys -p boring
     env:
       CARGO_HOME: ${{ github.workspace }}/.cache/cargo
       CARGO_BUILD_BUILD_DIR: ${{ github.workspace }}/.cache/build-dir
@@ -379,6 +388,9 @@ jobs:
     - name: Set Android Linker path
       if: endsWith(matrix.thing, '-android')
       run: echo "CARGO_TARGET_$(echo ${{ matrix.target }} | tr \\-a-z _A-Z)_LINKER=$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/$(echo ${{ matrix.target }} | sed s/armv7/armv7a/)21-clang++" >> "$GITHUB_ENV"
+    - name: Setup Emscripten
+      if: matrix.thing == 'wasm32-emscripten'
+      uses: emscripten-core/setup-emsdk@v16
     - name: Prepopulate cargo index
       uses: actions/cache/restore@v6
       with:
