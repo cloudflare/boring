@@ -4,7 +4,7 @@ use crate::asn1::Asn1Time;
 use crate::bn::{BigNum, MsbOption};
 use crate::hash::MessageDigest;
 use crate::nid::Nid;
-use crate::pkey::{PKey, Private};
+use crate::pkey::{Id, PKey, Private};
 use crate::rsa::Rsa;
 use crate::ssl::test::cert_fixture;
 use crate::stack::Stack;
@@ -354,6 +354,35 @@ fn x509_builder() {
         .unwrap();
     assert_eq!(cn.data().as_slice(), b"foobar.com");
     assert_eq!(serial, x509.serial_number().to_bn().unwrap());
+}
+
+#[test]
+fn x509_builder_sign_without_digest() {
+    for id in [Id::ML_DSA_65, Id::ED25519] {
+        let key = PKey::generate(id).unwrap();
+        let mut name = X509Name::builder().unwrap();
+        name.append_entry_by_text("CN", "example.com").unwrap();
+        let name = name.build();
+
+        let mut builder = X509::builder().unwrap();
+        builder.set_subject_name(&name).unwrap();
+        builder.set_issuer_name(&name).unwrap();
+        builder
+            .set_serial_number(&BigNum::from_u32(1).unwrap().to_asn1_integer().unwrap())
+            .unwrap();
+        builder
+            .set_not_before(&Asn1Time::days_from_now(0).unwrap())
+            .unwrap();
+        builder
+            .set_not_after(&Asn1Time::days_from_now(365).unwrap())
+            .unwrap();
+        builder.set_pubkey(&key).unwrap();
+        builder.sign_without_digest(&key).unwrap();
+
+        let cert = builder.build();
+        assert!(key.public_eq(&cert.public_key().unwrap()));
+        assert!(cert.verify(&key).unwrap());
+    }
 }
 
 #[test]
