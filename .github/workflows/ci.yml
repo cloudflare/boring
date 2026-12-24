@@ -557,6 +557,8 @@ jobs:
       name: Run `rpk` tests
     - run: cargo test --features underscore-wildcards
       name: Run `underscore-wildcards` tests
+    - run: cargo test --features release-peer-x509
+      name: Run `release-peer-x509` tests
     - run: cargo test --features rpk,underscore-wildcards
       name: Run `rpk,underscore-wildcards` tests
     - run: cargo test --features rpk,underscore-wildcards,mlkem,mldsa,slhdsa

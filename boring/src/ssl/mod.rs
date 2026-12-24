@@ -4172,6 +4172,33 @@ impl SslRef {
         }
     }
 
+    /// Frees the parsed copies of the peer's certificates that this connection keeps for
+    /// [`peer_certificate`] and [`peer_cert_chain`], which are often most of the memory an idle
+    /// connection holds.
+    ///
+    /// Afterwards those two methods return `None`. The verification result and the connection
+    /// itself are not affected. If the connection renegotiates, the parsed certificates come back
+    /// and can be released again.
+    ///
+    /// The current session is replaced with a copy, so an [`SslSession`] already taken from this
+    /// connection keeps its certificates, and extra data set on the session is not carried over.
+    /// Sessions the connection creates later, from TLS 1.3 tickets, do not have the parsed
+    /// certificates, so a connection resumed from one returns `None` from those two methods too.
+    ///
+    /// # Errors
+    ///
+    /// Fails, and changes nothing, if the initial handshake has not completed.
+    ///
+    /// [`peer_certificate`]: Self::peer_certificate
+    /// [`peer_cert_chain`]: Self::peer_cert_chain
+    #[cfg(feature = "release-peer-x509")]
+    #[corresponds(SSL_release_peer_x509)]
+    pub fn release_peer_x509(&mut self) -> Result<(), ErrorStack> {
+        self.ssl_context().check_x509();
+
+        unsafe { cvt(ffi::SSL_release_peer_x509(self.as_ptr())) }
+    }
+
     /// Like [`SslContext::certificate`].
     #[corresponds(SSL_get_certificate)]
     #[must_use]

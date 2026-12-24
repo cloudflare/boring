@@ -13,7 +13,7 @@ edition = { workspace = true }
 rust-version = { workspace = true }
 
 [package.metadata.docs.rs]
-features = ["rpk", "underscore-wildcards", "mlkem", "mldsa", "slhdsa"]
+features = ["rpk", "underscore-wildcards", "release-peer-x509", "mlkem", "mldsa", "slhdsa"]
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
@@ -59,6 +59,14 @@ underscore-wildcards = ["boring-sys/underscore-wildcards"]
 # Restores the historical BoringSSL default of not enforcing RSA keyUsage
 # during TLS handshakes.
 relax-cert-validation = ["boring-sys/relax-cert-validation"]
+
+# Applies a patch to enable `SslRef::release_peer_x509`, which frees the parsed
+# copies of the peer's certificates once a handshake is done. This feature is
+# necessary in order to compile the bindings for the default branch of
+# boringSSL. Alternatively, a version of boringSSL that implements the same
+# function can be provided by setting `BORING_BSSL{,_FIPS}_SOURCE_PATH` and
+# `BORING_BSSL{,_FIPS}_ASSUME_PATCHED`.
+release-peer-x509 = ["boring-sys/release-peer-x509"]
 
 # **DO NOT USE** This will be removed without warning in future releases.
 # Alias for 'fips', only for backwards compatibility.

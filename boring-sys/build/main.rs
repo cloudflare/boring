@@ -454,12 +454,13 @@ fn ensure_patches_applied(config: &Config) -> io::Result<()> {
     } else if config.env.source_path.is_some()
         && (config.features.rpk
             || config.features.underscore_wildcards
-            || config.features.relax_cert_validation)
+            || config.features.relax_cert_validation
+            || config.features.release_peer_x509)
     {
         panic!(
             "BORING_BSSL_ASSUME_PATCHED must be set when setting
                BORING_BSSL_SOURCE_PATH and using any of the following
-               features: rpk, underscore-wildcards, relax-cert-validation"
+               features: rpk, underscore-wildcards, relax-cert-validation, release-peer-x509"
         );
     }
 
@@ -490,6 +491,11 @@ fn ensure_patches_applied(config: &Config) -> io::Result<()> {
     if config.features.relax_cert_validation {
         println!("cargo:warning=applying RSA key-usage enforcement relaxation patch");
         apply_patch(config, "relax-cert-validation.patch")?;
+    }
+
+    if config.features.release_peer_x509 {
+        println!("cargo:warning=applying the patch for releasing parsed peer certificates");
+        apply_patch(config, "release-peer-x509.patch")?;
     }
 
     Ok(())
