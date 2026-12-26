@@ -221,6 +221,14 @@ fn rsa_key_usage_mismatch() {
 
     let configure_client = |server: &Server| {
         let mut client = server.client();
+        // These certificates are not valid at the shared fixture time, so
+        // verify at a fixed time inside their validity period
+        // (2026-06-26 to 2027-06-26): 2027-01-01T00:00:00Z.
+        client
+            .ctx()
+            .cert_store_mut()
+            .verify_param_mut()
+            .set_time(1798761600);
         client.ctx().set_verify(SslVerifyMode::PEER);
         client
             .ctx()
